@@ -28,6 +28,92 @@ function Add-Line {
     [void]$Lines.Add($Text)
 }
 
+function New-SourceStatus {
+    [pscustomobject]@{
+        codexSessionsScanned = 0
+        codexSessionsIncluded = 0
+        codexSessionsSkipped = 0
+        codexRecordsIncluded = 0
+        gitRepositoriesConfigured = 0
+        gitCommitsFound = 0
+        gitWorkspaceChanges = 0
+        gitStatus = "ok"
+        manualNotesStatus = "missing"
+        githubStatus = "disabled"
+    }
+}
+
+function ConvertTo-RecordDateTime {
+    param([object]$Value)
+
+    if ($null -eq $Value) {
+        return $null
+    }
+
+    if ($Value -is [datetime]) {
+        return [datetime]$Value
+    }
+
+    $text = ([string]$Value).Trim()
+    if ([string]::IsNullOrWhiteSpace($text)) {
+        return $null
+    }
+
+    $number = 0.0
+    if ([double]::TryParse($text, [ref]$number)) {
+        try {
+            if ($number -gt 100000000000) {
+                return [DateTimeOffset]::FromUnixTimeMilliseconds([int64]$number).LocalDateTime
+            }
+            if ($number -gt 1000000000) {
+                return [DateTimeOffset]::FromUnixTimeSeconds([int64]$number).LocalDateTime
+            }
+        } catch {
+            return $null
+        }
+    }
+
+    try {
+        return ([DateTimeOffset]::Parse($text)).LocalDateTime
+    } catch {
+        try {
+            return [datetime]::Parse($text)
+        } catch {
+            return $null
+        }
+    }
+}
+
+function Get-CodexRecordTime {
+    param([object]$Record)
+
+    if ($null -eq $Record) {
+        return $null
+    }
+
+    foreach ($name in @("timestamp", "created_at", "createdAt", "time", "ts")) {
+        if ($Record.PSObject.Properties.Name -contains $name) {
+            $parsed = ConvertTo-RecordDateTime $Record.$name
+            if ($null -ne $parsed) {
+                return $parsed
+            }
+        }
+    }
+
+    if ($Record.PSObject.Properties.Name -contains "payload" -and $null -ne $Record.payload) {
+        foreach ($name in @("timestamp", "created_at", "createdAt", "time", "ts")) {
+            if ($Record.payload.PSObject.Properties.Name -contains $name) {
+                $parsed = ConvertTo-RecordDateTime $Record.payload.$name
+                if ($null -ne $parsed) {
+                    return $parsed
+                }
+            }
+        }
+    }
+
+    return $null
+}
+
 function Get-ConfigStringArray {
     param(
         [object]$Object,
@@ -819,7 +905,8 @@ function Get-GitEvents {
         [object]$RepositoryPath,
         [datetime]$StartTime,
         [datetime]$EndTime,
-        [string]$Date
+        [string]$Date,
+        [object]$SourceStatus = $null
     )
 
     $configuredRepoPath = Get-GitRepositoryPath $RepositoryPath
@@ -828,28 +915,40 @@ function Get-GitEvents {
     $result = New-Object System.Collections.Generic.List[object]
 
     if (-not (Test-Path -LiteralPath $repo -PathType Container)) {
-        [void]$result.Add((New-InternEvent $Date "git" "issue" "human" "Git repository not found: $configuredRepoPath" "" $configuredRepoPath "low" $false $true "low"))
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.gitStatus = "unavailable: repository not found"
+        }
         return $result
     }
 
     $gitDir = Join-Path $repo ".git"
     if (-not (Test-Path -LiteralPath $gitDir)) {
-        [void]$result.Add((New-InternEvent $Date "git" "issue" "human" "Not a Git repository: $repo" "" $repo "low" $false $true "low"))
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.gitStatus = "unavailable: not a Git repository"
+        }
         return $result
     }
 
     if (-not $script:GitExecutable) {
-        [void]$result.Add((New-InternEvent $Date "git" "issue" "human" "Git executable not found" "Set gitExecutable in config or add Git to PATH." $repo "low" $false $true "low"))
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.gitStatus = "unavailable: Git executable not found"
+        }
         return $result
     }
 
     $since = $StartTime.ToString("yyyy-MM-ddTHH:mm:ss")
     $until = $EndTime.ToString("yyyy-MM-ddTHH:mm:ss")
-    $branch = (& $script:GitExecutable -C $repo branch --show-current 2>$null)
-    $status = @(& $script:GitExecutable -C $repo status --short 2>$null)
-    $diffFiles = @(& $script:GitExecutable -C $repo diff --name-only 2>$null)
-    $cachedDiffFiles = @(& $script:GitExecutable -C $repo diff --cached --name-only 2>$null)
-    $log = @(& $script:GitExecutable -C $repo log "--since=$since" "--until=$until" "--date=iso-strict" "--pretty=format:__INTERN_COMMIT__%H%x09%h%x09%cd%x09%s" --name-only 2>$null)
+    $previousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $branch = (& $script:GitExecutable -C $repo branch --show-current 2>$null)
+        $status = @(& $script:GitExecutable -C $repo status --short 2>$null)
+        $diffFiles = @(& $script:GitExecutable -C $repo diff --name-only 2>$null)
+        $cachedDiffFiles = @(& $script:GitExecutable -C $repo diff --cached --name-only 2>$null)
+        $log = @(& $script:GitExecutable -C $repo log "--since=$since" "--until=$until" "--date=iso-strict" "--pretty=format:__INTERN_COMMIT__%H%x09%h%x09%cd%x09%s" --name-only 2>$null)
+    } finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
 
     $evidence = "Repository: $repo"
     if ($branch) {
@@ -869,6 +968,15 @@ function Get-GitEvents {
         }
         $workspaceFiles = @($allWorkspaceFiles.ToArray())
         if ($workspaceFiles.Count -gt 0) {
+            $collectedTime = Get-Date
+            $collectedAt = $collectedTime.ToString("yyyy-MM-ddTHH:mm:ssK")
+            $collectedDate = $collectedTime.ToString("yyyy-MM-dd")
+            $workspaceInclude = ($collectedDate -eq $Date)
+            $workspaceNeedsReview = -not $workspaceInclude
+            $workspaceNote = "workspace changes are current scan state, not historical commit evidence."
+            if (-not $workspaceInclude) {
+                $workspaceNote = "$workspaceNote Collected date $collectedDate differs from target log date $Date, so this event needs human review."
+            }
             $groups = $workspaceFiles | Group-Object { Get-ArtifactType $_ }
             foreach ($group in $groups) {
                 $artifactType = [string]$group.Name
@@ -881,11 +989,17 @@ function Get-GitEvents {
                     $fileText = "$fileText, ... and $($files.Count - 14) more"
                 }
                 $title = Get-ActivityTitle "working tree $repoName $fileText" $files $artifactType $true 50
-                $details = "Repository: $repoName`nBranch: $branch`nWorkspace changed files ($($files.Count)): $fileText"
-                $workspaceEvidence = "$evidence`nEvidence: git status and git diff --name-only"
+                $details = "Repository: $repoName`nBranch: $branch`nWorkspace changed files ($($files.Count)): $fileText`nCollected at: $collectedAt`nNote: $workspaceNote"
+                $workspaceEvidence = "$evidence`nEvidence: git status and git diff --name-only`nCollected at: $collectedAt"
                 $category = Get-EventCategory "$title`n$fileText"
                 $relevance = Get-EventRelevance "$title`n$details" $artifactType
-                [void]$result.Add((New-InternEvent $Date "git" $category "human" $title $details $workspaceEvidence "high" $true $false $relevance $artifactType))
+                if (-not $workspaceInclude) {
+                    $relevance = "low"
+                }
+                [void]$result.Add((New-InternEvent $Date "git" $category "human" $title $details $workspaceEvidence "high" $workspaceInclude $workspaceNeedsReview $relevance $artifactType))
+                if ($null -ne $SourceStatus) {
+                    $SourceStatus.gitWorkspaceChanges += $files.Count
+                }
             }
         }
     }
@@ -951,6 +1065,9 @@ function Get-GitEvents {
             $category = Get-EventCategory "$message`n$fileText"
             $relevance = Get-EventRelevance "$title`n$details" $artifactType
             [void]$result.Add((New-InternEvent $Date "git" $category "human" $title $details $commitEvidence "high" $true $false $relevance $artifactType))
+            if ($null -ne $SourceStatus) {
+                $SourceStatus.gitCommitsFound++
+            }
         }
     }
     return $result
@@ -962,7 +1079,8 @@ function Get-CodexSessionEvents {
         [datetime]$StartTime,
         [datetime]$EndTime,
         [string]$Date,
-        [object]$Filters
+        [object]$Filters,
+        [object]$SourceStatus = $null
     )
 
     $SessionsDirectory = ""
@@ -979,14 +1097,28 @@ function Get-CodexSessionEvents {
     $result = New-Object System.Collections.Generic.List[object]
 
     if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
-        [void]$result.Add((New-InternEvent $Date "codex" "issue" "agent" "Codex sessions directory not found" $SessionsDirectory $SessionsDirectory "medium" $false $true))
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.codexSessionsScanned = 0
+        }
         return $result
     }
 
+    $targetDate = $StartTime.ToString("yyyy-MM-dd")
+    $datePathA = $StartTime.ToString("yyyy\\MM\\dd")
+    $datePathB = $StartTime.ToString("yyyy/MM/dd")
     $files = Get-ChildItem -LiteralPath $dir -Recurse -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.LastWriteTime -ge $StartTime -and $_.LastWriteTime -lt $EndTime } |
+        Where-Object {
+            ($_.LastWriteTime -ge $StartTime -and $_.LastWriteTime -lt $EndTime) -or
+            ($_.FullName.IndexOf($targetDate, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+            ($_.FullName.IndexOf($datePathA, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+            ($_.FullName.Replace("\", "/").IndexOf($datePathB, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
+        } |
         Sort-Object LastWriteTime -Descending |
         Select-Object -First $maxSessions
+
+    if ($null -ne $SourceStatus) {
+        $SourceStatus.codexSessionsScanned = @($files).Count
+    }
 
     if (-not $files) {
         return $result
@@ -995,7 +1127,9 @@ function Get-CodexSessionEvents {
     foreach ($file in $files) {
         $relative = $file.FullName.Substring($dir.Length).TrimStart("\", "/")
         if (-not $parseSessionContent) {
-            [void]$result.Add((New-InternEvent $Date "codex" "general" "agent" "整理会话中的研发活动" "Session changed at $($file.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))." $relative "medium" $false $true))
+            if ($null -ne $SourceStatus) {
+                $SourceStatus.codexSessionsSkipped++
+            }
             continue
         }
 
@@ -1005,6 +1139,7 @@ function Get-CodexSessionEvents {
         $humanActions = New-Object System.Collections.Generic.List[string]
         $keywordCorpus = New-Object System.Collections.Generic.List[string]
         $lineCount = 0
+        $includedRecordCount = 0
 
         foreach ($line in (Get-Content -LiteralPath $file.FullName -Encoding UTF8 -TotalCount $maxSessionLines -ErrorAction SilentlyContinue)) {
             if ([string]::IsNullOrWhiteSpace($line)) {
@@ -1014,6 +1149,14 @@ function Get-CodexSessionEvents {
             try {
                 $record = $line | ConvertFrom-Json
             } catch {
+                continue
+            }
+            $recordTime = Get-CodexRecordTime $record
+            if ($null -ne $recordTime) {
+                if ($recordTime -lt $StartTime -or $recordTime -ge $EndTime) {
+                    continue
+                }
+            } elseif ($file.LastWriteTime -lt $StartTime -or $file.LastWriteTime -ge $EndTime) {
                 continue
             }
             if ($null -eq $record.payload -or -not ($record.payload.PSObject.Properties.Name -contains "type")) {
@@ -1029,6 +1172,7 @@ function Get-CodexSessionEvents {
             if ($role -eq "developer" -or $role -eq "system") {
                 continue
             }
+            $includedRecordCount++
 
             if ($payloadType -eq "user_message" -or ($payloadType -eq "message" -and $role -eq "user")) {
                 foreach ($text in (Get-PayloadText $payload)) {
@@ -1063,6 +1207,16 @@ function Get-CodexSessionEvents {
                     Add-UniqueLimited $results (Get-FirstUsefulLine $text 80) 2
                 }
             }
+        }
+
+        if ($includedRecordCount -eq 0) {
+            if ($null -ne $SourceStatus) {
+                $SourceStatus.codexSessionsSkipped++
+            }
+            continue
+        }
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.codexRecordsIncluded += $includedRecordCount
         }
 
         $corpus = (@($keywordCorpus.ToArray()) -join " ") + " " + $relative
@@ -1100,6 +1254,9 @@ function Get-CodexSessionEvents {
         $relevance = Get-EventRelevance "$title`n$details" $artifactType
         $needsReview = ($keywords.Count -eq 0 -or $tasks.Count -eq 0)
         [void]$result.Add((New-InternEvent $Date "codex" $category "agent" $title $details $relative "medium" $false $needsReview $relevance $artifactType))
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.codexSessionsIncluded++
+        }
 
         if ($humanActions.Count -gt 0) {
             $humanSummary = ConvertTo-SafeSingleLine ((@($humanActions.ToArray()) | Select-Object -First 2) -join "；") $maxDetailsChars
@@ -1114,30 +1271,59 @@ function Get-CodexSessionEvents {
 function Get-ManualFeishuEvents {
     param(
         [object]$FeishuConfig,
-        [string]$Date
+        [string]$Date,
+        [object]$SourceStatus = $null
     )
 
     $result = New-Object System.Collections.Generic.List[object]
 
-    if (-not $FeishuConfig.enabled) {
+    if (-not (Get-ConfigBool $FeishuConfig "enabled" $false)) {
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.manualNotesStatus = "disabled"
+        }
         return $result
     }
 
-    if ([string]::IsNullOrWhiteSpace($FeishuConfig.manualNotesPath)) {
-        [void]$result.Add((New-InternEvent $Date "feishu" "issue" "human" "Feishu manual notes path is not configured" "Paste or export Feishu notes into manualNotesPath to include them." "" "medium" $false $true))
+    $manualNotesPath = ""
+    if ($null -ne $FeishuConfig -and $FeishuConfig.PSObject.Properties.Name -contains "manualNotesPath") {
+        $manualNotesPath = [string]$FeishuConfig.manualNotesPath
+    }
+    $manualNotesDirectory = ""
+    if ($null -ne $FeishuConfig -and $FeishuConfig.PSObject.Properties.Name -contains "manualNotesDirectory") {
+        $manualNotesDirectory = [string]$FeishuConfig.manualNotesDirectory
+    }
+
+    if ([string]::IsNullOrWhiteSpace($manualNotesPath) -and [string]::IsNullOrWhiteSpace($manualNotesDirectory)) {
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.manualNotesStatus = "missing"
+        }
         return $result
     }
 
-    $notesPath = ConvertTo-AbsolutePath $FeishuConfig.manualNotesPath
+    $notesPath = ""
+    if (-not [string]::IsNullOrWhiteSpace($manualNotesPath)) {
+        $notesPath = ConvertTo-AbsolutePath $manualNotesPath
+    } else {
+        $notesPath = Join-Path (ConvertTo-AbsolutePath $manualNotesDirectory) ("$Date.md")
+    }
+
     if (-not (Test-Path -LiteralPath $notesPath -PathType Leaf)) {
-        [void]$result.Add((New-InternEvent $Date "feishu" "issue" "human" "Configured Feishu manual notes file was not found" $notesPath $notesPath "medium" $false $true))
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.manualNotesStatus = "missing"
+        }
         return $result
     }
 
     $content = Get-Content -LiteralPath $notesPath -Raw -Encoding UTF8
     if ([string]::IsNullOrWhiteSpace($content)) {
-        [void]$result.Add((New-InternEvent $Date "feishu" "issue" "human" "Configured Feishu manual notes file is empty" $notesPath $notesPath "medium" $false $true))
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.manualNotesStatus = "missing"
+        }
         return $result
+    }
+
+    if ($null -ne $SourceStatus) {
+        $SourceStatus.manualNotesStatus = "loaded"
     }
 
     foreach ($line in ($content.TrimEnd() -split "`r?`n")) {
@@ -1148,6 +1334,58 @@ function Get-ManualFeishuEvents {
         $category = Get-EventCategory $line
         [void]$result.Add((New-InternEvent $Date "feishu" $category "human" $title $line $notesPath "medium"))
     }
+    return $result
+}
+
+function Get-GitHubEvents {
+    param(
+        [object]$GitHubConfig,
+        [string]$Date,
+        [object]$SourceStatus = $null
+    )
+
+    $result = New-Object System.Collections.Generic.List[object]
+    $enabled = Get-ConfigBool $GitHubConfig "enabled" $false
+    if (-not $enabled) {
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.githubStatus = "disabled"
+        }
+        return $result
+    }
+
+    $useGhCli = Get-ConfigBool $GitHubConfig "useGhCli" $true
+    if (-not $useGhCli) {
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.githubStatus = "unavailable: gh CLI disabled"
+        }
+        return $result
+    }
+
+    $ghCommand = Get-Command gh -ErrorAction SilentlyContinue
+    if (-not $ghCommand) {
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.githubStatus = "unavailable: gh CLI not found"
+        }
+        return $result
+    }
+
+    try {
+        & $ghCommand.Source auth status *> $null
+        if ($LASTEXITCODE -eq 0) {
+            if ($null -ne $SourceStatus) {
+                $SourceStatus.githubStatus = "enabled"
+            }
+        } else {
+            if ($null -ne $SourceStatus) {
+                $SourceStatus.githubStatus = "unavailable: gh auth required"
+            }
+        }
+    } catch {
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.githubStatus = "unavailable: gh auth check failed"
+        }
+    }
+
     return $result
 }
 
@@ -1201,6 +1439,22 @@ function Add-EventSection {
     }
 }
 
+function Add-SourceStatusSection {
+    param(
+        [System.Collections.Generic.List[string]]$Lines,
+        [object]$SourceStatus
+    )
+
+    Add-Line $Lines "# 数据源状态"
+    Add-Line $Lines "- Codex sessions: $($SourceStatus.codexSessionsScanned) scanned, $($SourceStatus.codexSessionsIncluded) sessions included, $($SourceStatus.codexSessionsSkipped) sessions skipped, $($SourceStatus.codexRecordsIncluded) records included"
+    Add-Line $Lines "- Git repositories: $($SourceStatus.gitRepositoriesConfigured) configured, $($SourceStatus.gitCommitsFound) commits found, $($SourceStatus.gitWorkspaceChanges) workspace changes found"
+    if ($SourceStatus.gitStatus -ne "ok") {
+        Add-Line $Lines "- Git status: $($SourceStatus.gitStatus)"
+    }
+    Add-Line $Lines "- Manual notes: $($SourceStatus.manualNotesStatus)"
+    Add-Line $Lines "- GitHub: $($SourceStatus.githubStatus)"
+}
+
 $resolvedConfig = ConvertTo-AbsolutePath $ConfigPath
 if (-not (Test-Path -LiteralPath $resolvedConfig -PathType Leaf)) {
     throw "Config file not found: $ConfigPath"
@@ -1236,12 +1490,13 @@ if (-not (Test-Path -LiteralPath $outputDirectory -PathType Container)) {
 $draftPath = Join-Path $outputDirectory ("intern-log-{0}.md" -f $Date)
 $lines = New-Object System.Collections.Generic.List[string]
 $events = New-Object System.Collections.Generic.List[object]
+$sourceStatus = New-SourceStatus
 
-foreach ($event in (Get-ManualFeishuEvents $config.feishu $Date)) {
+foreach ($event in (Get-ManualFeishuEvents $config.feishu $Date $sourceStatus)) {
     [void]$events.Add($event)
 }
 
-foreach ($event in (Get-CodexSessionEvents $config.codex $startTime $endTime $Date $filters)) {
+foreach ($event in (Get-CodexSessionEvents $config.codex $startTime $endTime $Date $filters $sourceStatus)) {
     [void]$events.Add($event)
 }
 
@@ -1249,15 +1504,24 @@ $gitRepositories = @()
 if ($config.PSObject.Properties.Name -contains "gitRepositories" -and $config.gitRepositories) {
     $gitRepositories = @($config.gitRepositories)
 }
+$sourceStatus.gitRepositoriesConfigured = $gitRepositories.Count
 
 if ($gitRepositories.Count -eq 0) {
-    [void]$events.Add((New-InternEvent $Date "git" "issue" "human" "No Git repositories configured" "Add repository paths to gitRepositories when Git evidence is required." "" "low" $false $true))
+    $sourceStatus.gitStatus = "no repositories configured"
 } else {
     foreach ($repo in $gitRepositories) {
-        foreach ($event in (Get-GitEvents $repo $startTime $endTime $Date)) {
+        foreach ($event in (Get-GitEvents $repo $startTime $endTime $Date $sourceStatus)) {
             [void]$events.Add($event)
         }
     }
+}
+
+if ($config.PSObject.Properties.Name -contains "github") {
+    foreach ($event in (Get-GitHubEvents $config.github $Date $sourceStatus)) {
+        [void]$events.Add($event)
+    }
+} else {
+    $sourceStatus.githubStatus = "disabled"
 }
 
 $eventArray = @($events.ToArray())
@@ -1292,6 +1556,9 @@ Add-Line $lines
 
 Add-Line $lines "# 明日改进计划"
 Add-Line $lines "- [待人工确认] 根据今日完成情况、问题记录和人工确认结果补充明日改进计划。"
+Add-Line $lines
+
+Add-SourceStatusSection $lines $sourceStatus
 Add-Line $lines
 
 Add-Line $lines "# 人工确认区"

@@ -46,6 +46,12 @@
     "enabled": true,
     "mode": "manual",
     "manualNotesPath": "",
+    "manualNotesDirectory": "",
     "note": "Feishu is used as a manual notes source. Paste or export notes to manualNotesPath when available. Do not commit private notes."
+  },
+  "github": {
+    "enabled": false,
+    "useGhCli": true,
+    "repositories": []
   }
 }

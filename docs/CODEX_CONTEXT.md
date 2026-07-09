@@ -10,7 +10,7 @@ intern-skill
 
 ## Current Version
 
-v0.8
+v0.8.1
 
 ## Completed Features
 
@@ -21,6 +21,7 @@ v0.8
 - relevance scoring
 - artifactType classification
 - human intervention extraction
+- SourceStatus reporting
 - daily log generation
 
 ## Architecture
@@ -52,6 +53,7 @@ daily markdown
 - 人工最终确认。
 - 低相关事件进入人工确认区，而不是自动删除。
 - 当前版本保持本地 PowerShell 实现。
+- 配置缺失进入 SourceStatus，不进入实习事件。
 
 ## Constraints
 

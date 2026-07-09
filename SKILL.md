@@ -25,6 +25,7 @@ Use this skill to prepare a daily internship log draft from local evidence and u
 4. Run `scripts/New-InternDailyDraft.ps1` with a config path and optional date.
 5. Review the generated Markdown draft for missing context, especially ambiguous events in the manual confirmation section.
 6. Keep the output as a draft unless the user explicitly asks to publish or convert it.
+7. For daily local use, copy `references/config.template.json` to `references/config.local.json` and pass that file with `-ConfigPath`.
 
 ## Data Flow
 
@@ -37,6 +38,7 @@ source
   -> filter
   -> confidence
   -> lightweight relation
+  -> SourceStatus
   -> daily markdown
 ```
 
@@ -63,6 +65,8 @@ Use `relevance` separately from `confidence`: high-confidence events can still b
 For Git repositories, prefer one event per commit with the commit message, hash, branch, changed files, repository, and commit time in the event details/evidence. Also record meaningful working-tree changes from `git status` and `git diff --name-only`, while skipping build directories, caches, temporary files, and generated artifacts.
 
 For Codex sessions, read only local JSONL files in the configured date range. Skip developer/system messages. Do not copy full chat content into the draft. Extract only short summaries of the user task, Agent actions, and result status, then keep the session path as evidence.
+
+Report source availability separately as `SourceStatus`. Missing manual notes, missing Git repositories, unavailable Git, or disabled GitHub should not become work events.
 
 ## Draft Sections
 

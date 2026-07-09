@@ -37,6 +37,8 @@ confidence
   ↓
 lightweight relation
   ↓
+SourceStatus
+  ↓
 daily markdown
 ```
 
@@ -48,6 +50,7 @@ Layer responsibilities:
 - `filter`: Keyword-based include/exclude handling. Low-relevance or ambiguous content is moved to human review instead of being deleted silently.
 - `confidence`: Evidence trust level. Git evidence is usually high confidence; Codex and manual notes are usually medium confidence; inferred summaries are low confidence.
 - `lightweight relation`: Heuristic linking between Git events and Codex/manual events based on repository names, project keywords, file paths, and activity text.
+- `SourceStatus`: Non-event status reporting for source availability, configured paths, and collection counts.
 - `daily markdown`: The final draft with fixed internship-report sections and a human confirmation area.
 
 ## 3. InternEvent Model
@@ -102,6 +105,8 @@ They provide:
 
 Codex events are summarized from JSONL session records. The script skips system/developer messages and does not copy full conversations into the report.
 
+v0.8.1 filters Codex records by their internal timestamp before generating summaries. File `LastWriteTime` is only a candidate-selection fallback, so old session content should not pollute the target date.
+
 ### Manual Notes
 
 Manual notes provide human context that may not appear in Git or Codex records.
@@ -114,6 +119,42 @@ They can include:
 - final technical judgment
 
 Manual notes are treated as draft evidence and should be reviewed before submission.
+
+Manual notes can be configured with either:
+
+- `manualNotesPath`: one explicit notes file
+- `manualNotesDirectory`: a folder containing daily files named `YYYY-MM-DD.md`
+
+If manual notes are missing, the generator records that in `SourceStatus` instead of creating a work event.
+
+### GitHub
+
+GitHub is disabled by default. v0.8.1 reserves this configuration:
+
+```json
+{
+  "github": {
+    "enabled": false,
+    "useGhCli": true,
+    "repositories": []
+  }
+}
+```
+
+When enabled, the current implementation only checks whether `gh` is available and authenticated. It does not collect PR review or workflow run events yet.
+
+## SourceStatus
+
+Configuration and source availability are tracked separately from `InternEvent`.
+
+`SourceStatus` records:
+
+- Codex sessions scanned and records included
+- Git repositories configured, commits found, and workspace changes found
+- Manual notes loaded/missing/disabled
+- GitHub disabled/enabled/unavailable
+
+This avoids treating missing configuration as internship work.
 
 ## 5. Design Decisions
 
@@ -133,9 +174,13 @@ Manual notes are treated as draft evidence and should be reviewed before submiss
 
    They are moved to the human confirmation area so the user can decide whether to delete, rewrite, or keep them.
 
-5. No GitHub API is used in v0.8.
+5. Missing source configuration is not a work event.
 
-   The implementation stays local-first and PowerShell-based. It does not automatically read PR review threads, GitHub Actions logs, or remote repository metadata.
+   Missing manual notes, unavailable Git, and disabled GitHub are reported in `SourceStatus`.
+
+6. No direct GitHub API is used in v0.8.1.
+
+   The implementation stays local-first and PowerShell-based. GitHub CLI checks are optional and disabled by default. It does not automatically read PR review threads, GitHub Actions logs, or remote repository metadata.
 
 ## 6. Current Limitations
 

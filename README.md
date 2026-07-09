@@ -81,6 +81,20 @@ Start from:
 references/config.template.json
 ```
 
+For daily local use, copy the public template to a private local config:
+
+```powershell
+Copy-Item references/config.template.json references/config.local.json
+```
+
+Then run with:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/New-InternDailyDraft.ps1 -ConfigPath references/config.local.json
+```
+
+Do not commit `references/config.local.json`. It is ignored by the repository `.gitignore` rules.
+
 Example:
 
 ```json
@@ -91,6 +105,9 @@ Example:
   ],
   "codex": {
     "sessionsDirectory": "%USERPROFILE%\\.codex\\sessions"
+  },
+  "feishu": {
+    "manualNotesDirectory": "%USERPROFILE%\\Documents\\intern-notes"
   }
 }
 ```
