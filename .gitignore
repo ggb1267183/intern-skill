@@ -1,0 +1,13 @@
+backup/
+
+*.local.json
+*.private.json
+
+intern-log-*.md
+*.jsonl
+
+sessions/
+.codex/
+
+.DS_Store
+Thumbs.db

@@ -1,0 +1,1323 @@
+﻿param(
+    [Parameter(Mandatory = $true)]
+    [string]$ConfigPath,
+
+    [string]$Date = (Get-Date -Format "yyyy-MM-dd")
+)
+
+$ErrorActionPreference = "Stop"
+
+function ConvertTo-AbsolutePath {
+    param([string]$PathValue)
+    if ([string]::IsNullOrWhiteSpace($PathValue)) {
+        return ""
+    }
+    $expanded = [System.Environment]::ExpandEnvironmentVariables($PathValue)
+    $resolved = Resolve-Path -LiteralPath $expanded -ErrorAction SilentlyContinue
+    if ($resolved) {
+        return [System.IO.Path]::GetFullPath($resolved.Path)
+    }
+    return [System.IO.Path]::GetFullPath($expanded)
+}
+
+function Add-Line {
+    param(
+        [System.Collections.Generic.List[string]]$Lines,
+        [string]$Text = ""
+    )
+    [void]$Lines.Add($Text)
+}
+
+function Get-ConfigStringArray {
+    param(
+        [object]$Object,
+        [string]$Name,
+        [string[]]$Default = @()
+    )
+
+    if ($null -eq $Object) {
+        return $Default
+    }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $property -or $null -eq $property.Value) {
+        return $Default
+    }
+    return @($property.Value | ForEach-Object { [string]$_ })
+}
+
+function Get-ConfigInt {
+    param(
+        [object]$Object,
+        [string]$Name,
+        [int]$Default
+    )
+
+    if ($null -eq $Object) {
+        return $Default
+    }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $property -or $null -eq $property.Value) {
+        return $Default
+    }
+    try {
+        return [int]$property.Value
+    } catch {
+        return $Default
+    }
+}
+
+function Get-ConfigBool {
+    param(
+        [object]$Object,
+        [string]$Name,
+        [bool]$Default
+    )
+
+    if ($null -eq $Object) {
+        return $Default
+    }
+    $property = $Object.PSObject.Properties[$Name]
+    if ($null -eq $property -or $null -eq $property.Value) {
+        return $Default
+    }
+    try {
+        return [bool]$property.Value
+    } catch {
+        return $Default
+    }
+}
+
+function Get-DefaultFilters {
+    param([object]$Config)
+
+    $defaultInclude = @(
+        "接口",
+        "测试",
+        "PR",
+        "GitHub Actions",
+        "Codex",
+        "intern-skill",
+        "kernel",
+        "demo",
+        "bench",
+        "构建"
+    )
+    $defaultProjectKeywords = @(
+        "intern-skill"
+    )
+    $defaultExclude = @(
+        "网络排查",
+        "VPN",
+        "代理",
+        "DNS",
+        "无关项目",
+        "工具内部日志"
+    )
+
+    $filters = $null
+    if ($Config.PSObject.Properties.Name -contains "filters") {
+        $filters = $Config.filters
+    }
+
+    [pscustomobject]@{
+        includeKeywords = Get-ConfigStringArray $filters "includeKeywords" $defaultInclude
+        projectKeywords = Get-ConfigStringArray $filters "projectKeywords" $defaultProjectKeywords
+        excludeKeywords = Get-ConfigStringArray $filters "excludeKeywords" $defaultExclude
+    }
+}
+
+function Get-ShortTitle {
+    param(
+        [string]$Text,
+        [int]$MaxLength = 100
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        return "Untitled event"
+    }
+    $clean = $Text.Trim()
+    if ($clean.Length -le $MaxLength) {
+        return $clean
+    }
+    return $clean.Substring(0, $MaxLength - 3) + "..."
+}
+
+function Remove-InternalLogFragments {
+    param([string]$Text)
+
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        return ""
+    }
+
+    $clean = $Text
+    $clean = [regex]::Replace($clean, '(?i)(^|[；;]\s*)\[\d+\]\s*tool\s+[\w\.-]+\s+(call|result):\s*.*?(?=；|;|$)', '$1')
+    $clean = [regex]::Replace($clean, '(?i)(^|[；;]\s*)\[\d+\]\s*(?!user:|assistant:).*?(?=；|;|$)', '$1')
+    $clean = [regex]::Replace($clean, '(?i)\btool\s+[\w\.-]+\s+(call|result):\s*.*?(?=；|;|$)', "")
+    $clean = [regex]::Replace($clean, '(?i)调用(run|js|create_goal|update_plan|shell_command|apply_patch|view_image|open|click|find|read_thread_terminal)[、，,；;]?\s*', "")
+    $clean = [regex]::Replace($clean, '\s*[；;]\s*[；;]\s*', "；")
+    return $clean.Trim(" ", "；", ";")
+}
+
+function ConvertTo-SafeSingleLine {
+    param(
+        [string]$Text,
+        [int]$MaxLength = 120
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        return ""
+    }
+
+    $clean = [regex]::Replace($Text, '(?s)<environment_context>.*?</environment_context>', " ")
+    $clean = [regex]::Replace($clean, '(?s)```.*?```', " ")
+    $clean = [regex]::Replace($clean, '[A-Za-z]:\\[^\s，。；;]+', "[local path]")
+    $clean = [regex]::Replace($clean, 'https?://\S+', "[url]")
+    $clean = [regex]::Replace($clean, '(?i)(token|password|passwd|secret|api[_-]?key)\s*[:=]\s*[^\s，。；;]+', '$1=[redacted]')
+    $clean = [regex]::Replace($clean, '(?i)(HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|PATH|CONDA_[A-Z_]+)=\S+', '$1=[redacted]')
+    $clean = Remove-InternalLogFragments $clean
+    $clean = [regex]::Replace($clean, '\s+', " ").Trim()
+    $clean = [regex]::Replace($clean, '^\[\d+\]\s+(user|assistant):\s*', "", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+
+    if ($MaxLength -gt 0 -and $clean.Length -gt $MaxLength) {
+        return $clean.Substring(0, $MaxLength - 3) + "..."
+    }
+    return $clean
+}
+
+function Get-FirstUsefulLine {
+    param(
+        [string]$Text,
+        [int]$MaxLength = 100
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        return ""
+    }
+
+    $withoutContext = [regex]::Replace($Text, '(?s)<environment_context>.*?</environment_context>', " ")
+    $withoutBlocks = [regex]::Replace($withoutContext, '(?s)```.*?```', " ")
+    $requestMarker = "## My request for Codex:"
+    $markerIndex = $withoutBlocks.IndexOf($requestMarker, [System.StringComparison]::OrdinalIgnoreCase)
+    if ($markerIndex -ge 0) {
+        $withoutBlocks = $withoutBlocks.Substring($markerIndex + $requestMarker.Length)
+    }
+    $singleLineFallback = ConvertTo-SafeSingleLine $withoutBlocks $MaxLength
+    if ($singleLineFallback -match "request action you are assessing") {
+        return ""
+    }
+    if ($singleLineFallback -match "^>>> TRANSCRIPT") {
+        return ""
+    }
+    if ($singleLineFallback -eq "[url]") {
+        return ""
+    }
+
+    foreach ($line in ($withoutBlocks -split "`r?`n")) {
+        $candidate = $line.Trim()
+        if ([string]::IsNullOrWhiteSpace($candidate)) {
+            continue
+        }
+        if ($candidate.StartsWith("<") -or $candidate.StartsWith('```')) {
+            continue
+        }
+        if ($candidate -match "^(Knowledge cutoff|Current date|cwd=|timezone=)") {
+            continue
+        }
+        if ($candidate -match "^The following is the Codex agent history whose request action you are assessing") {
+            continue
+        }
+        if ($candidate -match "^>>> TRANSCRIPT" -or $candidate -match "^<<< TRANSCRIPT") {
+            continue
+        }
+        if ($candidate -eq "[url]") {
+            continue
+        }
+        $cleanCandidate = ConvertTo-SafeSingleLine $candidate $MaxLength
+        if ([string]::IsNullOrWhiteSpace($cleanCandidate) -or $cleanCandidate -eq "[url]") {
+            continue
+        }
+        return $cleanCandidate
+    }
+
+    return $singleLineFallback
+}
+
+function Add-UniqueLimited {
+    param(
+        [System.Collections.Generic.List[string]]$List,
+        [string]$Value,
+        [int]$Limit
+    )
+
+    $clean = ConvertTo-SafeSingleLine $Value 120
+    if ([string]::IsNullOrWhiteSpace($clean)) {
+        return
+    }
+    if ($List.Count -ge $Limit) {
+        return
+    }
+    if (-not $List.Contains($clean)) {
+        [void]$List.Add($clean)
+    }
+}
+
+function Get-KeywordMatches {
+    param(
+        [string]$Text,
+        [object[]]$Keywords,
+        [int]$Limit = 6
+    )
+
+    $matches = New-Object System.Collections.Generic.List[string]
+    if ([string]::IsNullOrWhiteSpace($Text) -or -not $Keywords) {
+        return @()
+    }
+
+    foreach ($keyword in $Keywords) {
+        $value = [string]$keyword
+        if ([string]::IsNullOrWhiteSpace($value)) {
+            continue
+        }
+        if ($Text.IndexOf($value, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and -not $matches.Contains($value)) {
+            [void]$matches.Add($value)
+        }
+        if ($matches.Count -ge $Limit) {
+            break
+        }
+    }
+    return @($matches.ToArray())
+}
+
+function Test-KeywordMatch {
+    param(
+        [string]$Text,
+        [object[]]$Keywords
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Text) -or -not $Keywords) {
+        return $false
+    }
+
+    foreach ($keyword in $Keywords) {
+        $value = [string]$keyword
+        if (-not [string]::IsNullOrWhiteSpace($value) -and
+            $Text.IndexOf($value, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Get-PayloadText {
+    param([object]$Payload)
+
+    $texts = New-Object System.Collections.Generic.List[string]
+    if ($null -eq $Payload) {
+        return @()
+    }
+
+    if ($Payload.PSObject.Properties.Name -contains "message" -and $Payload.message) {
+        Add-UniqueLimited $texts ([string]$Payload.message) 6
+    }
+
+    if ($Payload.PSObject.Properties.Name -contains "last_agent_message" -and $Payload.last_agent_message) {
+        Add-UniqueLimited $texts ([string]$Payload.last_agent_message) 6
+    }
+
+    if ($Payload.PSObject.Properties.Name -contains "content" -and $Payload.content) {
+        foreach ($content in @($Payload.content)) {
+            if ($content.PSObject.Properties.Name -contains "text" -and $content.text) {
+                Add-UniqueLimited $texts ([string]$content.text) 6
+            }
+        }
+    }
+
+    return @($texts.ToArray())
+}
+
+function Get-ToolActionSummary {
+    param([object]$Payload)
+
+    if ($null -eq $Payload -or -not ($Payload.PSObject.Properties.Name -contains "type")) {
+        return ""
+    }
+
+    $type = [string]$Payload.type
+    $name = ""
+    if ($Payload.PSObject.Properties.Name -contains "name" -and $Payload.name) {
+        $name = [string]$Payload.name
+    }
+
+    $combined = ""
+    if ($Payload.PSObject.Properties.Name -contains "arguments" -and $Payload.arguments) {
+        $combined = "$combined $($Payload.arguments)"
+    }
+    if ($Payload.PSObject.Properties.Name -contains "input" -and $Payload.input) {
+        $combined = "$combined $($Payload.input)"
+    }
+
+    if ($type -eq "patch_apply_end") {
+        if ($Payload.PSObject.Properties.Name -contains "success" -and $Payload.success) {
+            return "应用补丁成功"
+        }
+        return "应用补丁失败"
+    }
+
+    if ($type -eq "custom_tool_call" -and $name -eq "apply_patch") {
+        return "修改skill文件"
+    }
+
+    if ($type -eq "function_call") {
+        if ($name -eq "shell_command") {
+            if (Test-KeywordMatch $combined @("git ")) {
+                return "读取Git记录"
+            }
+            if (Test-KeywordMatch $combined @("Get-Content", "Get-ChildItem", "rg", "Select-String")) {
+                return "读取本地证据"
+            }
+            if (Test-KeywordMatch $combined @("New-InternDailyDraft", "intern-log")) {
+                return "运行日志生成测试"
+            }
+            return "执行本地命令"
+        }
+        if (-not [string]::IsNullOrWhiteSpace($name)) {
+            return "调用$name"
+        }
+    }
+
+    return ""
+}
+
+function Get-ProjectTokens {
+    param(
+        [string]$Text,
+        [string[]]$Candidates = @(),
+        [int]$Limit = 6
+    )
+
+    $tokens = New-Object System.Collections.Generic.List[string]
+    $ordered = New-Object System.Collections.Generic.List[string]
+    foreach ($candidate in @($Candidates + $script:InternProjectKeywords + $script:InternIncludeKeywords)) {
+        $token = [string]$candidate
+        if ($token.Length -ge 3 -and -not $ordered.Contains($token)) {
+            [void]$ordered.Add($token)
+        }
+    }
+    foreach ($match in [regex]::Matches([string]$Text, '\b[A-Za-z][A-Za-z0-9]+(?:[_-][A-Za-z0-9]+)+\b')) {
+        $token = [string]$match.Value
+        if ($token.Length -ge 3 -and -not $ordered.Contains($token)) {
+            [void]$ordered.Add($token)
+        }
+    }
+
+    foreach ($token in $ordered) {
+        if (-not [string]::IsNullOrWhiteSpace($Text) -and
+            $Text.IndexOf($token, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 -and
+            -not $tokens.Contains($token)) {
+            [void]$tokens.Add($token)
+        }
+        if ($tokens.Count -ge $Limit) {
+            break
+        }
+    }
+    return @($tokens.ToArray())
+}
+
+function Test-IgnoredGitPath {
+    param([string]$PathValue)
+
+    if ([string]::IsNullOrWhiteSpace($PathValue)) {
+        return $true
+    }
+
+    $normalized = $PathValue.Replace("\", "/").Trim()
+    if ($normalized -match '(^|/)(build|out|\.ind_build|\.cache|__pycache__|\.git)(/|$)') {
+        return $true
+    }
+    if ($normalized -match '(^|/)(CMakeFiles|Testing|Debug|Release|RelWithDebInfo)(/|$)') {
+        return $true
+    }
+    if ($normalized -match '\.(tmp|temp|cache|log|obj|o|pdb|ilk|exe|dll|lib|a|so|dylib|class|pyc)$') {
+        return $true
+    }
+    if ($normalized -match '(^|/)(generated|autogen)(/|$)') {
+        return $true
+    }
+    return $false
+}
+
+function Get-ArtifactType {
+    param([string]$Text)
+
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        return "unknown"
+    }
+
+    $normalized = $Text.Replace("\", "/")
+    if ($normalized -match '(^|/)(build|out|\.ind_build|CMakeFiles)(/|$)') {
+        return "build"
+    }
+    if ($normalized -match '(^|/)(tests?|test)(/|$)|(_test|test_).*\.(c|cc|cpp|cxx|h|hpp)$') {
+        return "test"
+    }
+    if ($normalized -match '(^|/)demo(s)?(/|$)') {
+        return "demo"
+    }
+    if ($normalized -match '(^|/)bench(s|mark)?(/|$)') {
+        return "bench"
+    }
+    if ($normalized -match '(^|/)(src|source|include)(/|$)|\.(c|cc|cpp|cxx|h|hpp|hh|ipp)$') {
+        return "source_code"
+    }
+    if ($normalized -match '(^|/)(docs?|doc)(/|$)|\.(md|markdown|docx|pdf|txt|rst)$|README') {
+        return "document"
+    }
+    if ($normalized -match '\.(json|ya?ml|toml|ini|cmake|ps1|sh|bat)$|CMakeLists\.txt|\.clang-format|\.gitignore|config') {
+        return "config"
+    }
+    return "unknown"
+}
+
+function Get-DominantArtifactType {
+    param([string[]]$Files)
+
+    if (-not $Files -or $Files.Count -eq 0) {
+        return "unknown"
+    }
+
+    $types = @($Files | ForEach-Object { Get-ArtifactType $_ } | Where-Object { $_ -ne "build" })
+    if (-not $types -or $types.Count -eq 0) {
+        return "unknown"
+    }
+
+    foreach ($preferred in @("source_code", "test", "demo", "bench", "document", "config")) {
+        if ($types -contains $preferred) {
+            return $preferred
+        }
+    }
+
+    $ranked = $types | Group-Object | Sort-Object Count -Descending | Select-Object -First 1
+    if ($ranked) {
+        return [string]$ranked.Name
+    }
+    return "unknown"
+}
+
+function Get-EventRelevance {
+    param(
+        [string]$Text,
+        [string]$ArtifactType = "unknown"
+    )
+
+    $lowSignals = @("网络排查", "VPN", "代理", "DNS", "连接超时", "reconnecting", "浏览器代理", "Steam", "个人网络")
+    $highSignals = @("接口", "测试", "PR", "GitHub Actions", "代码", "文档", "src/", "include/", "tests/", "demo", "bench") + @($script:InternIncludeKeywords) + @($script:InternProjectKeywords)
+    $mediumSignals = @("学习", "技术讨论", "工具调试", "排查", "配置", "构建")
+
+    $hasLow = Test-KeywordMatch $Text $lowSignals
+    $hasHigh = Test-KeywordMatch $Text $highSignals
+    $hasMedium = Test-KeywordMatch $Text $mediumSignals
+    $hasStrongHigh = Test-KeywordMatch $Text (@("src/", "include/", "tests/", "Commit:", "Changed files") + @($script:InternProjectKeywords))
+
+    if ($hasLow -and -not $hasStrongHigh -and $ArtifactType -notin @("source_code", "test", "demo", "bench", "document")) {
+        return "low"
+    }
+    if ($ArtifactType -in @("source_code", "test", "demo", "bench", "document") -or $hasHigh) {
+        return "high"
+    }
+    if ($ArtifactType -eq "config" -or $hasMedium) {
+        return "medium"
+    }
+    if ($hasLow) {
+        return "low"
+    }
+    return "medium"
+}
+
+function Get-ActivityTitle {
+    param(
+        [string]$Text,
+        [string[]]$Files = @(),
+        [string]$ArtifactType = "unknown",
+        [bool]$IsWorkspace = $false,
+        [int]$MaxLength = 50
+    )
+
+    $combined = "$Text $($Files -join ' ')"
+    $projectTokens = @(Get-ProjectTokens $combined @() 4)
+    $project = ""
+    if ($projectTokens.Count -gt 0) {
+        $project = $projectTokens[0]
+    }
+
+    $hasPR = Test-KeywordMatch $combined @("PR", "pull request", "review")
+    $hasTest = ($ArtifactType -eq "test" -or (Test-KeywordMatch $combined @("测试", "test", "tests", "_test", "bench")))
+    $hasInterface = (Test-KeywordMatch $combined @("接口", "api", "src/", "include/"))
+    $hasDoc = ($ArtifactType -eq "document" -or (Test-KeywordMatch $combined @("文档", "Markdown", ".md", "README", "调研")))
+    $verb = "修改"
+    if ($IsWorkspace) {
+        $verb = "调整"
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($project)) {
+        if ($project -eq "intern-skill") {
+            return Get-ShortTitle "完善intern-skill日志生成能力" $MaxLength
+        }
+        if ($hasPR -and $hasTest) {
+            return Get-ShortTitle "$verb $project PR并完善测试" $MaxLength
+        }
+        if ($hasInterface -and $hasTest) {
+            return Get-ShortTitle "$verb $project 接口实现并完善测试" $MaxLength
+        }
+        if ($hasTest) {
+            return Get-ShortTitle "完善$project 测试" $MaxLength
+        }
+        if ($hasInterface) {
+            return Get-ShortTitle "$verb $project 接口实现" $MaxLength
+        }
+        if ($hasDoc) {
+            return Get-ShortTitle "整理$project 研发文档" $MaxLength
+        }
+        return Get-ShortTitle "$verb $project 相关研发内容" $MaxLength
+    }
+
+    switch ($ArtifactType) {
+        "source_code" { return Get-ShortTitle "${verb}接口相关源码" $MaxLength }
+        "test" { return Get-ShortTitle "完善测试代码" $MaxLength }
+        "demo" { return Get-ShortTitle "${verb}示例程序" $MaxLength }
+        "bench" { return Get-ShortTitle "${verb}性能测试代码" $MaxLength }
+        "document" { return Get-ShortTitle "整理研发文档" $MaxLength }
+        "config" { return Get-ShortTitle "${verb}项目配置" $MaxLength }
+        default {
+            $task = Get-FirstUsefulLine $Text $MaxLength
+            if (-not [string]::IsNullOrWhiteSpace($task)) {
+                return Get-ShortTitle $task $MaxLength
+            }
+            return Get-ShortTitle "整理研发活动" $MaxLength
+        }
+    }
+}
+
+function Get-CodexSessionTitle {
+    param(
+        [string]$Task,
+        [string[]]$Keywords,
+        [string[]]$Actions = @(),
+        [int]$MaxLength
+    )
+
+    $text = "$Task $($Keywords -join ' ') $($Actions -join ' ')"
+    if (Test-KeywordMatch $text @("intern-skill") -and Test-KeywordMatch $text @("第二阶段", "优化", "修改")) {
+        return Get-ShortTitle "推进intern-skill第二阶段优化" $MaxLength
+    }
+    $artifactType = Get-ArtifactType $text
+    $activityTitle = Get-ActivityTitle $text @() $artifactType $false $MaxLength
+    if ($activityTitle -ne "整理研发活动") {
+        return $activityTitle
+    }
+    return Get-ShortTitle "整理会话中的研发活动" $MaxLength
+}
+
+function Get-EventCategory {
+    param([string]$Text)
+
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        return "general"
+    }
+    if (Test-KeywordMatch $Text @("GitHub Actions", "CI")) { return "CI" }
+    if (Test-KeywordMatch $Text @("PR", "review")) { return "PR" }
+    if (Test-KeywordMatch $Text @("接口")) { return "interface" }
+    if (Test-KeywordMatch $Text @("测试", "bench")) { return "test" }
+    if (Test-KeywordMatch $Text @("Codex", "intern-skill")) { return "skill" }
+    if (Test-KeywordMatch $Text @("构建", "kernel", "demo", "bench", "src/", "include/")) { return "code" }
+    if (Test-KeywordMatch $Text @("问题", "失败", "error", "fail", "blocker")) { return "issue" }
+    return "general"
+}
+
+function Get-DefaultConfidence {
+    param(
+        [string]$Source,
+        [string]$Evidence = ""
+    )
+
+    $text = "$Source`n$Evidence"
+    if (Test-KeywordMatch $text @("git", "commit", "PR review", "CI", "GitHub Actions", "file modified")) {
+        return "high"
+    }
+    if (Test-KeywordMatch $text @("codex", "feishu", "manual")) {
+        return "medium"
+    }
+    return "low"
+}
+
+function New-InternEvent {
+    param(
+        [string]$Date,
+        [string]$Source,
+        [string]$Category,
+        [string]$Actor,
+        [string]$Title,
+        [string]$Details = "",
+        [string]$Evidence = "",
+        [string]$Confidence = "",
+        [bool]$Include = $true,
+        [bool]$NeedsHumanReview = $false,
+        [string]$Relevance = "",
+        [string]$ArtifactType = "",
+        [bool]$Related = $false
+    )
+
+    if ([string]::IsNullOrWhiteSpace($Category)) {
+        $Category = Get-EventCategory "$Title`n$Details`n$Evidence"
+    }
+    if ([string]::IsNullOrWhiteSpace($Confidence)) {
+        $Confidence = Get-DefaultConfidence $Source $Evidence
+    }
+    if ([string]::IsNullOrWhiteSpace($ArtifactType)) {
+        $ArtifactType = Get-ArtifactType "$Title`n$Details`n$Evidence"
+    }
+    if ([string]::IsNullOrWhiteSpace($Relevance)) {
+        $Relevance = Get-EventRelevance "$Title`n$Details`n$Evidence" $ArtifactType
+    }
+
+    [pscustomobject]@{
+        date = $Date
+        source = $Source
+        confidence = $Confidence
+        relevance = $Relevance
+        category = $Category
+        artifactType = $ArtifactType
+        actor = $Actor
+        title = $Title
+        details = $Details
+        evidence = $Evidence
+        include = $Include
+        needsHumanReview = $NeedsHumanReview
+        related = $Related
+    }
+}
+
+function Get-EventFilterText {
+    param([object]$Event)
+    return @(
+        $Event.title,
+        $Event.details,
+        $Event.evidence,
+        $Event.category,
+        $Event.artifactType,
+        $Event.relevance
+    ) -join "`n"
+}
+
+function Set-EventFilterState {
+    param(
+        [object[]]$Events,
+        [object]$Filters
+    )
+
+    foreach ($event in $Events) {
+        $text = Get-EventFilterText $event
+        $includeMatch = Test-KeywordMatch $text $Filters.includeKeywords
+        $excludeMatch = Test-KeywordMatch $text $Filters.excludeKeywords
+
+        if ($event.relevance -eq "low") {
+            $event.include = $false
+            $event.needsHumanReview = $true
+        } elseif ($includeMatch -or $event.relevance -eq "high") {
+            $event.include = $true
+            $event.needsHumanReview = [bool]($event.needsHumanReview -or $event.confidence -eq "low")
+        } elseif ($excludeMatch) {
+            $event.include = $false
+            $event.needsHumanReview = $true
+        } else {
+            $event.include = $false
+            $event.needsHumanReview = $true
+        }
+    }
+    return @($Events)
+}
+
+function Get-GitRepositoryPath {
+    param([object]$RepositoryConfig)
+
+    if ($null -eq $RepositoryConfig) {
+        return ""
+    }
+    if ($RepositoryConfig -is [string]) {
+        return [string]$RepositoryConfig
+    }
+    foreach ($name in @("path", "repositoryPath", "repo", "fullName")) {
+        if ($RepositoryConfig.PSObject.Properties.Name -contains $name -and
+            -not [string]::IsNullOrWhiteSpace([string]$RepositoryConfig.$name)) {
+            return [string]$RepositoryConfig.$name
+        }
+    }
+    return [string]$RepositoryConfig
+}
+
+function Get-GitStatusChangedFiles {
+    param([string[]]$StatusLines)
+
+    $files = New-Object System.Collections.Generic.List[string]
+    foreach ($line in @($StatusLines)) {
+        if ([string]::IsNullOrWhiteSpace($line) -or $line.Length -lt 4) {
+            continue
+        }
+        $path = $line.Substring(3).Trim()
+        if ($path.Contains(" -> ")) {
+            $parts = $path.Split(@(" -> "), [System.StringSplitOptions]::None)
+            $path = $parts[$parts.Count - 1].Trim()
+        }
+        $path = $path.Trim('"')
+        if (Test-IgnoredGitPath $path) {
+            continue
+        }
+        if (-not $files.Contains($path)) {
+            [void]$files.Add($path)
+        }
+    }
+    return @($files.ToArray())
+}
+
+function Set-RelatedEvents {
+    param([object[]]$Events)
+
+    $gitCorpus = New-Object System.Collections.Generic.List[string]
+    foreach ($event in @($Events)) {
+        if ($event.source -eq "git") {
+            [void]$gitCorpus.Add((Get-EventFilterText $event))
+        }
+    }
+
+    if ($gitCorpus.Count -eq 0) {
+        return @($Events)
+    }
+
+    $gitText = $gitCorpus -join "`n"
+    $gitTokens = @(Get-ProjectTokens $gitText @() 12)
+    if ($gitTokens.Count -eq 0) {
+        return @($Events)
+    }
+
+    foreach ($event in @($Events)) {
+        if ($event.source -eq "git") {
+            continue
+        }
+        $text = Get-EventFilterText $event
+        foreach ($token in $gitTokens) {
+            if ($text.IndexOf($token, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                $event.related = $true
+                break
+            }
+        }
+    }
+
+    return @($Events)
+}
+
+function Get-GitEvents {
+    param(
+        [object]$RepositoryPath,
+        [datetime]$StartTime,
+        [datetime]$EndTime,
+        [string]$Date
+    )
+
+    $configuredRepoPath = Get-GitRepositoryPath $RepositoryPath
+    $repo = ConvertTo-AbsolutePath $configuredRepoPath
+    $repoName = Split-Path -Leaf $repo
+    $result = New-Object System.Collections.Generic.List[object]
+
+    if (-not (Test-Path -LiteralPath $repo -PathType Container)) {
+        [void]$result.Add((New-InternEvent $Date "git" "issue" "human" "Git repository not found: $configuredRepoPath" "" $configuredRepoPath "low" $false $true "low"))
+        return $result
+    }
+
+    $gitDir = Join-Path $repo ".git"
+    if (-not (Test-Path -LiteralPath $gitDir)) {
+        [void]$result.Add((New-InternEvent $Date "git" "issue" "human" "Not a Git repository: $repo" "" $repo "low" $false $true "low"))
+        return $result
+    }
+
+    if (-not $script:GitExecutable) {
+        [void]$result.Add((New-InternEvent $Date "git" "issue" "human" "Git executable not found" "Set gitExecutable in config or add Git to PATH." $repo "low" $false $true "low"))
+        return $result
+    }
+
+    $since = $StartTime.ToString("yyyy-MM-ddTHH:mm:ss")
+    $until = $EndTime.ToString("yyyy-MM-ddTHH:mm:ss")
+    $branch = (& $script:GitExecutable -C $repo branch --show-current 2>$null)
+    $status = @(& $script:GitExecutable -C $repo status --short 2>$null)
+    $diffFiles = @(& $script:GitExecutable -C $repo diff --name-only 2>$null)
+    $cachedDiffFiles = @(& $script:GitExecutable -C $repo diff --cached --name-only 2>$null)
+    $log = @(& $script:GitExecutable -C $repo log "--since=$since" "--until=$until" "--date=iso-strict" "--pretty=format:__INTERN_COMMIT__%H%x09%h%x09%cd%x09%s" --name-only 2>$null)
+
+    $evidence = "Repository: $repo"
+    if ($branch) {
+        $evidence = "$evidence`nBranch: $branch"
+    }
+
+    if ($status) {
+        $statusFiles = @(Get-GitStatusChangedFiles $status)
+        $allWorkspaceFiles = New-Object System.Collections.Generic.List[string]
+        foreach ($path in @($statusFiles + $diffFiles + $cachedDiffFiles)) {
+            if ([string]::IsNullOrWhiteSpace($path) -or (Test-IgnoredGitPath $path)) {
+                continue
+            }
+            if (-not $allWorkspaceFiles.Contains($path)) {
+                [void]$allWorkspaceFiles.Add($path)
+            }
+        }
+        $workspaceFiles = @($allWorkspaceFiles.ToArray())
+        if ($workspaceFiles.Count -gt 0) {
+            $groups = $workspaceFiles | Group-Object { Get-ArtifactType $_ }
+            foreach ($group in $groups) {
+                $artifactType = [string]$group.Name
+                if ($artifactType -eq "build") {
+                    continue
+                }
+                $files = @($group.Group)
+                $fileText = ($files | Select-Object -First 14) -join ", "
+                if ($files.Count -gt 14) {
+                    $fileText = "$fileText, ... and $($files.Count - 14) more"
+                }
+                $title = Get-ActivityTitle "working tree $repoName $fileText" $files $artifactType $true 50
+                $details = "Repository: $repoName`nBranch: $branch`nWorkspace changed files ($($files.Count)): $fileText"
+                $workspaceEvidence = "$evidence`nEvidence: git status and git diff --name-only"
+                $category = Get-EventCategory "$title`n$fileText"
+                $relevance = Get-EventRelevance "$title`n$details" $artifactType
+                [void]$result.Add((New-InternEvent $Date "git" $category "human" $title $details $workspaceEvidence "high" $true $false $relevance $artifactType))
+            }
+        }
+    }
+
+    if ($log) {
+        $commits = New-Object System.Collections.Generic.List[object]
+        $currentCommit = $null
+        foreach ($line in $log) {
+            if ([string]::IsNullOrWhiteSpace($line)) {
+                continue
+            }
+            if ($line.StartsWith("__INTERN_COMMIT__")) {
+                if ($null -ne $currentCommit) {
+                    [void]$commits.Add($currentCommit)
+                }
+                $parts = $line.Substring("__INTERN_COMMIT__".Length).Split("`t", 4)
+                $fullHash = ""
+                $shortHash = ""
+                $commitTime = ""
+                $message = ""
+                if ($parts.Count -ge 1) { $fullHash = $parts[0] }
+                if ($parts.Count -ge 2) { $shortHash = $parts[1] }
+                if ($parts.Count -ge 3) { $commitTime = $parts[2] }
+                if ($parts.Count -ge 4) { $message = $parts[3] }
+                $currentCommit = [pscustomobject]@{
+                    fullHash = $fullHash
+                    shortHash = $shortHash
+                    commitTime = $commitTime
+                    message = $message
+                    files = New-Object System.Collections.Generic.List[string]
+                }
+            } elseif ($null -ne $currentCommit) {
+                $filePath = $line.Trim()
+                if (-not (Test-IgnoredGitPath $filePath) -and -not $currentCommit.files.Contains($filePath)) {
+                    [void]$currentCommit.files.Add($filePath)
+                }
+            }
+        }
+        if ($null -ne $currentCommit) {
+            [void]$commits.Add($currentCommit)
+        }
+
+        foreach ($commit in $commits) {
+            $files = @($commit.files.ToArray())
+            $fileCount = $files.Count
+            $artifactType = Get-DominantArtifactType $files
+            $visibleFiles = @($files | Select-Object -First 12)
+            $fileText = "none"
+            if ($visibleFiles.Count -gt 0) {
+                $fileText = $visibleFiles -join ", "
+                if ($fileCount -gt $visibleFiles.Count) {
+                    $fileText = "$fileText, ... and $($fileCount - $visibleFiles.Count) more"
+                }
+            }
+
+            $message = ConvertTo-SafeSingleLine $commit.message 120
+            if ([string]::IsNullOrWhiteSpace($message)) {
+                $message = "Git commit in $repoName"
+            }
+            $title = Get-ActivityTitle $message $files $artifactType $false 50
+            $details = "Repository: $repoName`nBranch: $branch`nCommit message: $message`nArtifact type: $artifactType`nChanged files ($fileCount): $fileText"
+            $commitEvidence = "$evidence`nCommit: $($commit.fullHash)`nShort hash: $($commit.shortHash)`nCommit time: $($commit.commitTime)"
+            $category = Get-EventCategory "$message`n$fileText"
+            $relevance = Get-EventRelevance "$title`n$details" $artifactType
+            [void]$result.Add((New-InternEvent $Date "git" $category "human" $title $details $commitEvidence "high" $true $false $relevance $artifactType))
+        }
+    }
+    return $result
+}
+
+function Get-CodexSessionEvents {
+    param(
+        [object]$CodexConfig,
+        [datetime]$StartTime,
+        [datetime]$EndTime,
+        [string]$Date,
+        [object]$Filters
+    )
+
+    $SessionsDirectory = ""
+    if ($null -ne $CodexConfig -and $CodexConfig.PSObject.Properties.Name -contains "sessionsDirectory") {
+        $SessionsDirectory = $CodexConfig.sessionsDirectory
+    }
+    $parseSessionContent = Get-ConfigBool $CodexConfig "parseSessionContent" $true
+    $maxSessions = Get-ConfigInt $CodexConfig "maxSessions" 20
+    $maxSessionLines = Get-ConfigInt $CodexConfig "maxSessionLines" 1200
+    $maxTitleChars = Get-ConfigInt $CodexConfig "maxTitleChars" 50
+    $maxDetailsChars = Get-ConfigInt $CodexConfig "maxDetailsChars" 200
+
+    $dir = ConvertTo-AbsolutePath $SessionsDirectory
+    $result = New-Object System.Collections.Generic.List[object]
+
+    if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
+        [void]$result.Add((New-InternEvent $Date "codex" "issue" "agent" "Codex sessions directory not found" $SessionsDirectory $SessionsDirectory "medium" $false $true))
+        return $result
+    }
+
+    $files = Get-ChildItem -LiteralPath $dir -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.LastWriteTime -ge $StartTime -and $_.LastWriteTime -lt $EndTime } |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First $maxSessions
+
+    if (-not $files) {
+        return $result
+    }
+
+    foreach ($file in $files) {
+        $relative = $file.FullName.Substring($dir.Length).TrimStart("\", "/")
+        if (-not $parseSessionContent) {
+            [void]$result.Add((New-InternEvent $Date "codex" "general" "agent" "整理会话中的研发活动" "Session changed at $($file.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))." $relative "medium" $false $true))
+            continue
+        }
+
+        $tasks = New-Object System.Collections.Generic.List[string]
+        $actions = New-Object System.Collections.Generic.List[string]
+        $results = New-Object System.Collections.Generic.List[string]
+        $humanActions = New-Object System.Collections.Generic.List[string]
+        $keywordCorpus = New-Object System.Collections.Generic.List[string]
+        $lineCount = 0
+
+        foreach ($line in (Get-Content -LiteralPath $file.FullName -Encoding UTF8 -TotalCount $maxSessionLines -ErrorAction SilentlyContinue)) {
+            if ([string]::IsNullOrWhiteSpace($line)) {
+                continue
+            }
+            $lineCount++
+            try {
+                $record = $line | ConvertFrom-Json
+            } catch {
+                continue
+            }
+            if ($null -eq $record.payload -or -not ($record.payload.PSObject.Properties.Name -contains "type")) {
+                continue
+            }
+
+            $payload = $record.payload
+            $payloadType = [string]$payload.type
+            $role = ""
+            if ($payload.PSObject.Properties.Name -contains "role" -and $payload.role) {
+                $role = [string]$payload.role
+            }
+            if ($role -eq "developer" -or $role -eq "system") {
+                continue
+            }
+
+            if ($payloadType -eq "user_message" -or ($payloadType -eq "message" -and $role -eq "user")) {
+                foreach ($text in (Get-PayloadText $payload)) {
+                    $summary = Get-FirstUsefulLine $text 90
+                    Add-UniqueLimited $tasks $summary 3
+                    Add-UniqueLimited $keywordCorpus $summary 20
+                    if (Test-KeywordMatch $summary @("我决定", "我修改", "根据反馈", "重新提交", "确认", "选择", "手动")) {
+                        Add-UniqueLimited $humanActions $summary 3
+                    }
+                }
+                continue
+            }
+
+            if ($payloadType -eq "agent_message" -or ($payloadType -eq "message" -and $role -eq "assistant")) {
+                foreach ($text in (Get-PayloadText $payload)) {
+                    $summary = Get-FirstUsefulLine $text 80
+                    if (Test-KeywordMatch $summary @("读取", "检查", "分析", "修改", "实现", "测试", "生成", "备份", "同步", "完成")) {
+                        Add-UniqueLimited $actions $summary 4
+                    }
+                }
+                continue
+            }
+
+            $toolAction = Get-ToolActionSummary $payload
+            if (-not [string]::IsNullOrWhiteSpace($toolAction)) {
+                Add-UniqueLimited $actions $toolAction 6
+            }
+
+            if ($payloadType -eq "task_complete") {
+                Add-UniqueLimited $results "任务完成" 2
+                foreach ($text in (Get-PayloadText $payload)) {
+                    Add-UniqueLimited $results (Get-FirstUsefulLine $text 80) 2
+                }
+            }
+        }
+
+        $corpus = (@($keywordCorpus.ToArray()) -join " ") + " " + $relative
+        $keywords = @(Get-KeywordMatches $corpus $Filters.includeKeywords 6)
+        $primaryTask = ""
+        if ($tasks.Count -gt 0) {
+            $primaryTask = $tasks[0]
+        }
+        $actionArray = @($actions.ToArray())
+        $title = Get-CodexSessionTitle $primaryTask $keywords $actionArray $maxTitleChars
+
+        $detailParts = New-Object System.Collections.Generic.List[string]
+        if ($tasks.Count -gt 0) {
+            [void]$detailParts.Add("用户任务: $($tasks[0])")
+        }
+        if ($actions.Count -gt 0) {
+            [void]$detailParts.Add("Agent动作: $((@($actions.ToArray()) | Select-Object -First 4) -join '、')")
+        }
+        if ($results.Count -gt 0) {
+            [void]$detailParts.Add("结果: $($results[0])")
+        }
+        if ($keywords.Count -gt 0) {
+            [void]$detailParts.Add("关键词: $($keywords -join '、')")
+        }
+        if ($lineCount -ge $maxSessionLines) {
+            [void]$detailParts.Add("提示: session内容已按行数上限截断")
+        }
+
+        $details = ConvertTo-SafeSingleLine (@($detailParts.ToArray()) -join "；") $maxDetailsChars
+        if ([string]::IsNullOrWhiteSpace($details)) {
+            $details = "未提取到足够明确的任务摘要，请人工确认。"
+        }
+        $category = Get-EventCategory "$title`n$details"
+        $artifactType = Get-ArtifactType "$title`n$details"
+        $relevance = Get-EventRelevance "$title`n$details" $artifactType
+        $needsReview = ($keywords.Count -eq 0 -or $tasks.Count -eq 0)
+        [void]$result.Add((New-InternEvent $Date "codex" $category "agent" $title $details $relative "medium" $false $needsReview $relevance $artifactType))
+
+        if ($humanActions.Count -gt 0) {
+            $humanSummary = ConvertTo-SafeSingleLine ((@($humanActions.ToArray()) | Select-Object -First 2) -join "；") $maxDetailsChars
+            $humanTitle = Get-ShortTitle "人工确认和判断：$title" $maxTitleChars
+            $humanRelevance = Get-EventRelevance "$humanTitle`n$humanSummary" $artifactType
+            [void]$result.Add((New-InternEvent $Date "codex" $category "human" $humanTitle "人工介入: $humanSummary" $relative "medium" $false $false $humanRelevance $artifactType))
+        }
+    }
+    return $result
+}
+
+function Get-ManualFeishuEvents {
+    param(
+        [object]$FeishuConfig,
+        [string]$Date
+    )
+
+    $result = New-Object System.Collections.Generic.List[object]
+
+    if (-not $FeishuConfig.enabled) {
+        return $result
+    }
+
+    if ([string]::IsNullOrWhiteSpace($FeishuConfig.manualNotesPath)) {
+        [void]$result.Add((New-InternEvent $Date "feishu" "issue" "human" "Feishu manual notes path is not configured" "Paste or export Feishu notes into manualNotesPath to include them." "" "medium" $false $true))
+        return $result
+    }
+
+    $notesPath = ConvertTo-AbsolutePath $FeishuConfig.manualNotesPath
+    if (-not (Test-Path -LiteralPath $notesPath -PathType Leaf)) {
+        [void]$result.Add((New-InternEvent $Date "feishu" "issue" "human" "Configured Feishu manual notes file was not found" $notesPath $notesPath "medium" $false $true))
+        return $result
+    }
+
+    $content = Get-Content -LiteralPath $notesPath -Raw -Encoding UTF8
+    if ([string]::IsNullOrWhiteSpace($content)) {
+        [void]$result.Add((New-InternEvent $Date "feishu" "issue" "human" "Configured Feishu manual notes file is empty" $notesPath $notesPath "medium" $false $true))
+        return $result
+    }
+
+    foreach ($line in ($content.TrimEnd() -split "`r?`n")) {
+        if ([string]::IsNullOrWhiteSpace($line)) {
+            continue
+        }
+        $title = Get-ShortTitle $line
+        $category = Get-EventCategory $line
+        [void]$result.Add((New-InternEvent $Date "feishu" $category "human" $title $line $notesPath "medium"))
+    }
+    return $result
+}
+
+function Test-ProblemEvent {
+    param([object]$Event)
+    $text = Get-EventFilterText $Event
+    return ($Event.category -eq "issue" -or (Test-KeywordMatch $text @("问题", "失败", "error", "fail", "blocker")))
+}
+
+function Format-EventLine {
+    param([object]$Event)
+
+    $marker = ""
+    if ($Event.confidence -eq "low" -or $Event.needsHumanReview) {
+        $marker = " [待人工确认]"
+    }
+    $meta = "来源：$($Event.source)；可信度：$($Event.confidence)；相关性：$($Event.relevance)"
+    if (-not [string]::IsNullOrWhiteSpace($Event.artifactType) -and $Event.artifactType -ne "unknown") {
+        $meta = "$meta；类型：$($Event.artifactType)"
+    }
+    if ($Event.related) {
+        $meta = "$meta；已关联"
+    }
+    return "- $($Event.title)$marker（$meta）"
+}
+
+function Add-EventSection {
+    param(
+        [System.Collections.Generic.List[string]]$Lines,
+        [object[]]$Events,
+        [string]$Fallback
+    )
+
+    if (-not $Events -or $Events.Count -eq 0) {
+        Add-Line $Lines $Fallback
+        return
+    }
+
+    foreach ($event in $Events) {
+        Add-Line $Lines (Format-EventLine $event)
+        if (-not [string]::IsNullOrWhiteSpace($event.details) -and $event.details -ne $event.title) {
+            foreach ($detailLine in ($event.details -split "`r?`n")) {
+                if (-not [string]::IsNullOrWhiteSpace($detailLine)) {
+                    Add-Line $Lines "  - $detailLine"
+                }
+            }
+        }
+        if (-not [string]::IsNullOrWhiteSpace($event.evidence)) {
+            Add-Line $Lines "  - evidence: $($event.evidence -replace "`r?`n", "; ")"
+        }
+    }
+}
+
+$resolvedConfig = ConvertTo-AbsolutePath $ConfigPath
+if (-not (Test-Path -LiteralPath $resolvedConfig -PathType Leaf)) {
+    throw "Config file not found: $ConfigPath"
+}
+
+$config = Get-Content -LiteralPath $resolvedConfig -Raw -Encoding UTF8 | ConvertFrom-Json
+$configuredGit = ""
+if ($config.PSObject.Properties.Name -contains "gitExecutable") {
+    $configuredGit = $config.gitExecutable
+}
+if (-not [string]::IsNullOrWhiteSpace($configuredGit)) {
+    $script:GitExecutable = ConvertTo-AbsolutePath $configuredGit
+} else {
+    $gitCommand = Get-Command git -ErrorAction SilentlyContinue
+    if ($gitCommand) {
+        $script:GitExecutable = $gitCommand.Source
+    } else {
+        $script:GitExecutable = ""
+    }
+}
+$targetDate = [datetime]::ParseExact($Date, "yyyy-MM-dd", $null)
+$startTime = $targetDate.Date
+$endTime = $startTime.AddDays(1)
+$filters = Get-DefaultFilters $config
+$script:InternIncludeKeywords = @($filters.includeKeywords)
+$script:InternProjectKeywords = @($filters.projectKeywords)
+
+$outputDirectory = ConvertTo-AbsolutePath $config.outputDirectory
+if (-not (Test-Path -LiteralPath $outputDirectory -PathType Container)) {
+    New-Item -ItemType Directory -Path $outputDirectory | Out-Null
+}
+
+$draftPath = Join-Path $outputDirectory ("intern-log-{0}.md" -f $Date)
+$lines = New-Object System.Collections.Generic.List[string]
+$events = New-Object System.Collections.Generic.List[object]
+
+foreach ($event in (Get-ManualFeishuEvents $config.feishu $Date)) {
+    [void]$events.Add($event)
+}
+
+foreach ($event in (Get-CodexSessionEvents $config.codex $startTime $endTime $Date $filters)) {
+    [void]$events.Add($event)
+}
+
+$gitRepositories = @()
+if ($config.PSObject.Properties.Name -contains "gitRepositories" -and $config.gitRepositories) {
+    $gitRepositories = @($config.gitRepositories)
+}
+
+if ($gitRepositories.Count -eq 0) {
+    [void]$events.Add((New-InternEvent $Date "git" "issue" "human" "No Git repositories configured" "Add repository paths to gitRepositories when Git evidence is required." "" "low" $false $true))
+} else {
+    foreach ($repo in $gitRepositories) {
+        foreach ($event in (Get-GitEvents $repo $startTime $endTime $Date)) {
+            [void]$events.Add($event)
+        }
+    }
+}
+
+$eventArray = @($events.ToArray())
+$eventArray = @(Set-RelatedEvents $eventArray)
+$filteredEvents = @(Set-EventFilterState $eventArray $filters)
+$includedEvents = @($filteredEvents | Where-Object { $_.include })
+$reviewEvents = @($filteredEvents | Where-Object { $_.needsHumanReview })
+$problemEvents = @($includedEvents | Where-Object { Test-ProblemEvent $_ })
+$completedEvents = @($includedEvents | Where-Object { -not (Test-ProblemEvent $_) })
+$agentEvents = @($includedEvents | Where-Object { $_.actor -eq "agent" })
+$humanEvents = @($includedEvents | Where-Object { $_.actor -eq "human" -or $_.source -eq "feishu" -or $_.source -eq "git" })
+
+Add-Line $lines "# 今日完成工作"
+Add-EventSection $lines $completedEvents "- [待人工确认] 暂无经过过滤确认的实习相关完成项，请结合人工确认区补充。"
+Add-Line $lines
+
+Add-Line $lines "# 遇到的问题"
+Add-EventSection $lines $problemEvents "- [待人工确认] 暂无明确问题记录，请人工补充当天遇到的问题。"
+Add-Line $lines
+
+Add-Line $lines "# Agent解决部分"
+Add-EventSection $lines $agentEvents "- [待人工确认] 暂无可直接确认的 Agent 解决记录，请根据 Codex 对话补充。"
+Add-Line $lines
+
+Add-Line $lines "# 人工介入点"
+Add-EventSection $lines $humanEvents "- [待人工确认] 暂无明确人工介入记录，请补充人工判断、确认或手动操作。"
+Add-Line $lines
+
+Add-Line $lines "# 失败原因"
+Add-Line $lines "- [待人工确认] 暂无足够高可信证据自动判断失败原因，请人工确认。"
+Add-Line $lines
+
+Add-Line $lines "# 明日改进计划"
+Add-Line $lines "- [待人工确认] 根据今日完成情况、问题记录和人工确认结果补充明日改进计划。"
+Add-Line $lines
+
+Add-Line $lines "# 人工确认区"
+Add-Line $lines "- [ ] 是否删除无关内容"
+Add-Line $lines "- [ ] 是否确认Git记录"
+Add-Line $lines "- [ ] 是否确认Agent描述准确"
+Add-Line $lines "- [ ] 是否补充人工判断"
+if ($reviewEvents.Count -gt 0) {
+    Add-Line $lines
+    Add-Line $lines "待确认事件："
+    Add-EventSection $lines $reviewEvents "- 暂无待确认事件。"
+}
+
+Set-Content -LiteralPath $draftPath -Value $lines -Encoding UTF8
+Write-Output $draftPath
+
+
+
+
+
+
+
+
+
+
+
+
+
+

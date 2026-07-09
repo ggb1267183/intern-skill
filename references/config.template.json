@@ -1,0 +1,51 @@
+{
+  "timezone": "Asia/Shanghai",
+  "outputDirectory": "%USERPROFILE%\\Documents\\intern-logs",
+  "gitExecutable": "",
+  "gitRepositories": [
+    "D:\\your-project\\repository"
+  ],
+  "filters": {
+    "includeKeywords": [
+      "接口",
+      "测试",
+      "PR",
+      "GitHub Actions",
+      "Codex",
+      "intern-skill",
+      "kernel",
+      "demo",
+      "bench",
+      "构建",
+      "代码",
+      "文档"
+    ],
+    "projectKeywords": [
+      "api_edge_spiral",
+      "your-feature-keyword"
+    ],
+    "excludeKeywords": [
+      "网络排查",
+      "VPN",
+      "代理",
+      "DNS",
+      "无关项目",
+      "工具内部日志"
+    ]
+  },
+  "codex": {
+    "sessionsDirectory": "%USERPROFILE%\\.codex\\sessions",
+    "includeRecentDays": 1,
+    "parseSessionContent": true,
+    "maxSessions": 20,
+    "maxSessionLines": 1200,
+    "maxTitleChars": 50,
+    "maxDetailsChars": 200
+  },
+  "feishu": {
+    "enabled": true,
+    "mode": "manual",
+    "manualNotesPath": "",
+    "note": "Feishu is used as a manual notes source. Paste or export notes to manualNotesPath when available. Do not commit private notes."
+  }
+}
