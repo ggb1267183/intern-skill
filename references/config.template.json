@@ -33,6 +33,13 @@
       "工具内部日志"
     ]
   },
+  "deduplication": {
+    "enabled": true
+  },
+  "summary": {
+    "enabled": true,
+    "maxItems": 3
+  },
   "codex": {
     "sessionsDirectory": "%USERPROFILE%\\.codex\\sessions",
     "includeRecentDays": 1,

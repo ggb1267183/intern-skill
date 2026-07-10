@@ -40,6 +40,10 @@ function New-SourceStatus {
         gitStatus = "ok"
         manualNotesStatus = "missing"
         githubStatus = "disabled"
+        eventsCollected = 0
+        eventsAfterDedup = 0
+        duplicatesCollapsed = 0
+        dedupKeyCollisions = 0
     }
 }
 
@@ -268,6 +272,60 @@ function ConvertTo-SafeSingleLine {
         return $clean.Substring(0, $MaxLength - 3) + "..."
     }
     return $clean
+}
+
+function ConvertTo-DedupIdentity {
+    param([string]$Text)
+
+    if ([string]::IsNullOrWhiteSpace($Text)) {
+        return ""
+    }
+
+    $normalized = $Text.Trim().Replace("\", "/")
+    $normalized = [regex]::Replace($normalized, '^\s*(?:[-*+]\s+|\d+[.)]\s+)', "")
+    $normalized = [regex]::Replace($normalized, '^\s*\[[ xX]\]\s*', "")
+    $normalized = [regex]::Replace($normalized, '\s+', " ")
+    return $normalized.Trim().ToLowerInvariant()
+}
+
+function Get-StableEventHash {
+    param([string]$Text)
+
+    $identity = ConvertTo-DedupIdentity $Text
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($identity)
+        $hash = $sha256.ComputeHash($bytes)
+        return (($hash | ForEach-Object { $_.ToString("x2") }) -join "")
+    } finally {
+        $sha256.Dispose()
+    }
+}
+
+function New-StableEventKey {
+    param(
+        [string]$Source,
+        [string]$RecordType,
+        [object[]]$IdentityParts
+    )
+
+    $sourceIdentity = ConvertTo-DedupIdentity $Source
+    $typeIdentity = ConvertTo-DedupIdentity $RecordType
+    if ([string]::IsNullOrWhiteSpace($sourceIdentity) -or
+        [string]::IsNullOrWhiteSpace($typeIdentity) -or
+        -not $IdentityParts) {
+        return ""
+    }
+
+    $partHashes = New-Object System.Collections.Generic.List[string]
+    foreach ($part in @($IdentityParts)) {
+        $partIdentity = ConvertTo-DedupIdentity ([string]$part)
+        if ([string]::IsNullOrWhiteSpace($partIdentity)) {
+            return ""
+        }
+        [void]$partHashes.Add((Get-StableEventHash $partIdentity))
+    }
+    return "$sourceIdentity|$typeIdentity|$($partHashes -join '|')"
 }
 
 function Get-FirstUsefulLine {
@@ -749,7 +807,9 @@ function New-InternEvent {
         [bool]$NeedsHumanReview = $false,
         [string]$Relevance = "",
         [string]$ArtifactType = "",
-        [bool]$Related = $false
+        [bool]$Related = $false,
+        [string]$EventKey = "",
+        [int]$DuplicateCount = 1
     )
 
     if ([string]::IsNullOrWhiteSpace($Category)) {
@@ -763,6 +823,9 @@ function New-InternEvent {
     }
     if ([string]::IsNullOrWhiteSpace($Relevance)) {
         $Relevance = Get-EventRelevance "$Title`n$Details`n$Evidence" $ArtifactType
+    }
+    if ($DuplicateCount -lt 1) {
+        $DuplicateCount = 1
     }
 
     [pscustomobject]@{
@@ -779,7 +842,93 @@ function New-InternEvent {
         include = $Include
         needsHumanReview = $NeedsHumanReview
         related = $Related
+        eventKey = $EventKey
+        duplicateCount = $DuplicateCount
     }
+}
+
+function Remove-DuplicateInternEvents {
+    param(
+        [object[]]$Events,
+        [object]$SourceStatus = $null,
+        [bool]$Enabled = $true
+    )
+
+    $eventArray = @($Events)
+    if ($null -ne $SourceStatus) {
+        $SourceStatus.eventsCollected = $eventArray.Count
+        $SourceStatus.eventsAfterDedup = $eventArray.Count
+        $SourceStatus.duplicatesCollapsed = 0
+        $SourceStatus.dedupKeyCollisions = 0
+    }
+    if (-not $Enabled -or $eventArray.Count -eq 0) {
+        return $eventArray
+    }
+
+    $result = New-Object System.Collections.Generic.List[object]
+    $groups = @{}
+
+    foreach ($event in $eventArray) {
+        $eventKey = ""
+        if ($event.PSObject.Properties.Name -contains "eventKey") {
+            $eventKey = ConvertTo-DedupIdentity ([string]$event.eventKey)
+        }
+        if ([string]::IsNullOrWhiteSpace($eventKey)) {
+            [void]$result.Add($event)
+            continue
+        }
+
+        if (-not $groups.ContainsKey($eventKey)) {
+            $groups[$eventKey] = New-Object System.Collections.Generic.List[object]
+        }
+
+        $matchingEvent = $null
+        foreach ($candidate in $groups[$eventKey]) {
+            $sameIdentity =
+                (ConvertTo-DedupIdentity ([string]$candidate.source)) -eq (ConvertTo-DedupIdentity ([string]$event.source)) -and
+                (ConvertTo-DedupIdentity ([string]$candidate.actor)) -eq (ConvertTo-DedupIdentity ([string]$event.actor)) -and
+                (ConvertTo-DedupIdentity ([string]$candidate.category)) -eq (ConvertTo-DedupIdentity ([string]$event.category)) -and
+                (ConvertTo-DedupIdentity ([string]$candidate.artifactType)) -eq (ConvertTo-DedupIdentity ([string]$event.artifactType)) -and
+                (ConvertTo-DedupIdentity ([string]$candidate.title)) -eq (ConvertTo-DedupIdentity ([string]$event.title))
+            if ($sameIdentity) {
+                $matchingEvent = $candidate
+                break
+            }
+        }
+
+        if ($null -ne $matchingEvent) {
+            $incomingCount = 1
+            if ($event.PSObject.Properties.Name -contains "duplicateCount") {
+                $incomingCount = [Math]::Max(1, [int]$event.duplicateCount)
+            }
+            $matchingEvent.duplicateCount = [Math]::Max(1, [int]$matchingEvent.duplicateCount) + $incomingCount
+            $matchingEvent.include = [bool]($matchingEvent.include -or $event.include)
+            $matchingEvent.needsHumanReview = [bool]($matchingEvent.needsHumanReview -or $event.needsHumanReview)
+            $matchingEvent.related = [bool]($matchingEvent.related -or $event.related)
+            if ($null -ne $SourceStatus) {
+                $SourceStatus.duplicatesCollapsed += $incomingCount
+            }
+            continue
+        }
+
+        if ($groups[$eventKey].Count -gt 0) {
+            foreach ($candidate in $groups[$eventKey]) {
+                $candidate.needsHumanReview = $true
+            }
+            $event.needsHumanReview = $true
+            if ($null -ne $SourceStatus) {
+                $SourceStatus.dedupKeyCollisions++
+            }
+        }
+
+        [void]$groups[$eventKey].Add($event)
+        [void]$result.Add($event)
+    }
+
+    if ($null -ne $SourceStatus) {
+        $SourceStatus.eventsAfterDedup = $result.Count
+    }
+    return @($result.ToArray())
 }
 
 function Get-EventFilterText {
@@ -993,10 +1142,12 @@ function Get-GitEvents {
                 $workspaceEvidence = "$evidence`nEvidence: git status and git diff --name-only`nCollected at: $collectedAt"
                 $category = Get-EventCategory "$title`n$fileText"
                 $relevance = Get-EventRelevance "$title`n$details" $artifactType
+                $workspaceFileIdentity = (@($files | ForEach-Object { ConvertTo-DedupIdentity $_ } | Sort-Object) -join "`n")
+                $eventKey = New-StableEventKey "git" "workspace" @($repo, $Date, $artifactType, $workspaceFileIdentity)
                 if (-not $workspaceInclude) {
                     $relevance = "low"
                 }
-                [void]$result.Add((New-InternEvent $Date "git" $category "human" $title $details $workspaceEvidence "high" $workspaceInclude $workspaceNeedsReview $relevance $artifactType))
+                [void]$result.Add((New-InternEvent -Date $Date -Source "git" -Category $category -Actor "human" -Title $title -Details $details -Evidence $workspaceEvidence -Confidence "high" -Include $workspaceInclude -NeedsHumanReview $workspaceNeedsReview -Relevance $relevance -ArtifactType $artifactType -EventKey $eventKey))
                 if ($null -ne $SourceStatus) {
                     $SourceStatus.gitWorkspaceChanges += $files.Count
                 }
@@ -1064,7 +1215,8 @@ function Get-GitEvents {
             $commitEvidence = "$evidence`nCommit: $($commit.fullHash)`nShort hash: $($commit.shortHash)`nCommit time: $($commit.commitTime)"
             $category = Get-EventCategory "$message`n$fileText"
             $relevance = Get-EventRelevance "$title`n$details" $artifactType
-            [void]$result.Add((New-InternEvent $Date "git" $category "human" $title $details $commitEvidence "high" $true $false $relevance $artifactType))
+            $eventKey = New-StableEventKey "git" "commit" @($repo, $commit.fullHash)
+            [void]$result.Add((New-InternEvent -Date $Date -Source "git" -Category $category -Actor "human" -Title $title -Details $details -Evidence $commitEvidence -Confidence "high" -Include $true -NeedsHumanReview $false -Relevance $relevance -ArtifactType $artifactType -EventKey $eventKey))
             if ($null -ne $SourceStatus) {
                 $SourceStatus.gitCommitsFound++
             }
@@ -1253,7 +1405,8 @@ function Get-CodexSessionEvents {
         $artifactType = Get-ArtifactType "$title`n$details"
         $relevance = Get-EventRelevance "$title`n$details" $artifactType
         $needsReview = ($keywords.Count -eq 0 -or $tasks.Count -eq 0)
-        [void]$result.Add((New-InternEvent $Date "codex" $category "agent" $title $details $relative "medium" $false $needsReview $relevance $artifactType))
+        $agentEventKey = New-StableEventKey "codex" "session" @($file.FullName, $Date, "agent")
+        [void]$result.Add((New-InternEvent -Date $Date -Source "codex" -Category $category -Actor "agent" -Title $title -Details $details -Evidence $relative -Confidence "medium" -Include $false -NeedsHumanReview $needsReview -Relevance $relevance -ArtifactType $artifactType -EventKey $agentEventKey))
         if ($null -ne $SourceStatus) {
             $SourceStatus.codexSessionsIncluded++
         }
@@ -1262,7 +1415,8 @@ function Get-CodexSessionEvents {
             $humanSummary = ConvertTo-SafeSingleLine ((@($humanActions.ToArray()) | Select-Object -First 2) -join "；") $maxDetailsChars
             $humanTitle = Get-ShortTitle "人工确认和判断：$title" $maxTitleChars
             $humanRelevance = Get-EventRelevance "$humanTitle`n$humanSummary" $artifactType
-            [void]$result.Add((New-InternEvent $Date "codex" $category "human" $humanTitle "人工介入: $humanSummary" $relative "medium" $false $false $humanRelevance $artifactType))
+            $humanEventKey = New-StableEventKey "codex" "session" @($file.FullName, $Date, "human")
+            [void]$result.Add((New-InternEvent -Date $Date -Source "codex" -Category $category -Actor "human" -Title $humanTitle -Details "人工介入: $humanSummary" -Evidence $relative -Confidence "medium" -Include $false -NeedsHumanReview $false -Relevance $humanRelevance -ArtifactType $artifactType -EventKey $humanEventKey))
         }
     }
     return $result
@@ -1332,7 +1486,8 @@ function Get-ManualFeishuEvents {
         }
         $title = Get-ShortTitle $line
         $category = Get-EventCategory $line
-        [void]$result.Add((New-InternEvent $Date "feishu" $category "human" $title $line $notesPath "medium"))
+        $eventKey = New-StableEventKey "feishu" "note" @($notesPath, $Date, $line)
+        [void]$result.Add((New-InternEvent -Date $Date -Source "feishu" -Category $category -Actor "human" -Title $title -Details $line -Evidence $notesPath -Confidence "medium" -EventKey $eventKey))
     }
     return $result
 }
@@ -1395,6 +1550,106 @@ function Test-ProblemEvent {
     return ($Event.category -eq "issue" -or (Test-KeywordMatch $text @("问题", "失败", "error", "fail", "blocker")))
 }
 
+function Get-LightweightDailySummary {
+    param(
+        [object[]]$Events,
+        [int]$MaxItems = 3,
+        [object]$SourceStatus = $null
+    )
+
+    if ($MaxItems -lt 1) {
+        $MaxItems = 3
+    }
+
+    $filteredEvents = @($Events)
+    $includedEvents = @($filteredEvents | Where-Object { $_.include })
+    $problemEvents = @($includedEvents | Where-Object { Test-ProblemEvent $_ })
+    $completedEvents = @($includedEvents | Where-Object { -not (Test-ProblemEvent $_) })
+    $reviewEvents = @($filteredEvents | Where-Object { $_.needsHumanReview })
+
+    $rankedEvents = New-Object System.Collections.Generic.List[object]
+    foreach ($event in $completedEvents) {
+        $relevanceRank = switch ([string]$event.relevance) {
+            "high" { 0 }
+            "medium" { 1 }
+            "low" { 2 }
+            default { 3 }
+        }
+        $confidenceRank = switch ([string]$event.confidence) {
+            "high" { 0 }
+            "medium" { 1 }
+            "low" { 2 }
+            default { 3 }
+        }
+        $sourceRank = switch ([string]$event.source) {
+            "git" { 0 }
+            "feishu" { 1 }
+            "codex" { 2 }
+            default { 3 }
+        }
+        $stableKey = ""
+        if ($event.PSObject.Properties.Name -contains "eventKey") {
+            $stableKey = ConvertTo-DedupIdentity ([string]$event.eventKey)
+        }
+        if ([string]::IsNullOrWhiteSpace($stableKey)) {
+            $stableKey = Get-StableEventHash "$($event.source)`n$($event.actor)`n$($event.title)`n$($event.evidence)"
+        }
+        [void]$rankedEvents.Add([pscustomobject]@{
+            event = $event
+            relevanceRank = $relevanceRank
+            confidenceRank = $confidenceRank
+            sourceRank = $sourceRank
+            stableKey = $stableKey
+        })
+    }
+
+    $focusTitles = New-Object System.Collections.Generic.List[string]
+    $seenTitles = @{}
+    $orderedEvents = @($rankedEvents | Sort-Object relevanceRank, confidenceRank, sourceRank, stableKey)
+    foreach ($item in $orderedEvents) {
+        $title = [string]$item.event.title
+        $titleIdentity = ConvertTo-DedupIdentity $title
+        if ([string]::IsNullOrWhiteSpace($titleIdentity) -or $seenTitles.ContainsKey($titleIdentity)) {
+            continue
+        }
+        $seenTitles[$titleIdentity] = $true
+        [void]$focusTitles.Add($title)
+        if ($focusTitles.Count -ge $MaxItems) {
+            break
+        }
+    }
+
+    $duplicatesCollapsed = 0
+    if ($null -ne $SourceStatus) {
+        $duplicatesCollapsed = [int]$SourceStatus.duplicatesCollapsed
+    }
+
+    return [pscustomobject]@{
+        focusTitles = @($focusTitles.ToArray())
+        gitCount = @($includedEvents | Where-Object { $_.source -eq "git" }).Count
+        codexCount = @($includedEvents | Where-Object { $_.source -eq "codex" }).Count
+        manualCount = @($includedEvents | Where-Object { $_.source -eq "feishu" }).Count
+        problemCount = $problemEvents.Count
+        reviewCount = $reviewEvents.Count
+        duplicatesCollapsed = $duplicatesCollapsed
+    }
+}
+
+function Add-DailySummarySection {
+    param(
+        [System.Collections.Generic.List[string]]$Lines,
+        [object]$Summary
+    )
+
+    Add-Line $Lines "# 今日摘要"
+    if ($null -eq $Summary -or -not $Summary.focusTitles -or $Summary.focusTitles.Count -eq 0) {
+        Add-Line $Lines "- [待人工确认] 暂无经过过滤确认的工作重点，请结合事件明细补充。"
+    } else {
+        Add-Line $Lines "- 工作重点：$($Summary.focusTitles -join '；')"
+    }
+    Add-Line $Lines "- 证据概况：Git $($Summary.gitCount) 项、Codex $($Summary.codexCount) 项、人工笔记 $($Summary.manualCount) 项；问题 $($Summary.problemCount) 项；待确认 $($Summary.reviewCount) 项；同源重复折叠 $($Summary.duplicatesCollapsed) 条"
+}
+
 function Format-EventLine {
     param([object]$Event)
 
@@ -1408,6 +1663,9 @@ function Format-EventLine {
     }
     if ($Event.related) {
         $meta = "$meta；已关联"
+    }
+    if ($Event.PSObject.Properties.Name -contains "duplicateCount" -and [int]$Event.duplicateCount -gt 1) {
+        $meta = "$meta；同源记录：$($Event.duplicateCount) 条"
     }
     return "- $($Event.title)$marker（$meta）"
 }
@@ -1453,6 +1711,7 @@ function Add-SourceStatusSection {
     }
     Add-Line $Lines "- Manual notes: $($SourceStatus.manualNotesStatus)"
     Add-Line $Lines "- GitHub: $($SourceStatus.githubStatus)"
+    Add-Line $Lines "- Event pipeline: $($SourceStatus.eventsCollected) collected, $($SourceStatus.eventsAfterDedup) after dedup, $($SourceStatus.duplicatesCollapsed) duplicates collapsed, $($SourceStatus.dedupKeyCollisions) key collisions"
 }
 
 $resolvedConfig = ConvertTo-AbsolutePath $ConfigPath
@@ -1481,6 +1740,22 @@ $endTime = $startTime.AddDays(1)
 $filters = Get-DefaultFilters $config
 $script:InternIncludeKeywords = @($filters.includeKeywords)
 $script:InternProjectKeywords = @($filters.projectKeywords)
+
+$deduplicationConfig = $null
+if ($config.PSObject.Properties.Name -contains "deduplication") {
+    $deduplicationConfig = $config.deduplication
+}
+$deduplicationEnabled = Get-ConfigBool $deduplicationConfig "enabled" $true
+
+$summaryConfig = $null
+if ($config.PSObject.Properties.Name -contains "summary") {
+    $summaryConfig = $config.summary
+}
+$summaryEnabled = Get-ConfigBool $summaryConfig "enabled" $true
+$summaryMaxItems = Get-ConfigInt $summaryConfig "maxItems" 3
+if ($summaryMaxItems -lt 1) {
+    $summaryMaxItems = 3
+}
 
 $outputDirectory = ConvertTo-AbsolutePath $config.outputDirectory
 if (-not (Test-Path -LiteralPath $outputDirectory -PathType Container)) {
@@ -1525,6 +1800,7 @@ if ($config.PSObject.Properties.Name -contains "github") {
 }
 
 $eventArray = @($events.ToArray())
+$eventArray = @(Remove-DuplicateInternEvents $eventArray $sourceStatus $deduplicationEnabled)
 $eventArray = @(Set-RelatedEvents $eventArray)
 $filteredEvents = @(Set-EventFilterState $eventArray $filters)
 $includedEvents = @($filteredEvents | Where-Object { $_.include })
@@ -1533,6 +1809,12 @@ $problemEvents = @($includedEvents | Where-Object { Test-ProblemEvent $_ })
 $completedEvents = @($includedEvents | Where-Object { -not (Test-ProblemEvent $_) })
 $agentEvents = @($includedEvents | Where-Object { $_.actor -eq "agent" })
 $humanEvents = @($includedEvents | Where-Object { $_.actor -eq "human" -or $_.source -eq "feishu" -or $_.source -eq "git" })
+
+if ($summaryEnabled) {
+    $summary = Get-LightweightDailySummary $filteredEvents $summaryMaxItems $sourceStatus
+    Add-DailySummarySection $lines $summary
+    Add-Line $lines
+}
 
 Add-Line $lines "# 今日完成工作"
 Add-EventSection $lines $completedEvents "- [待人工确认] 暂无经过过滤确认的实习相关完成项，请结合人工确认区补充。"

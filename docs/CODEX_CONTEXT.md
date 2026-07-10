@@ -10,7 +10,7 @@ intern-skill
 
 ## Current Version
 
-v0.8.1
+v0.9.0
 
 ## Completed Features
 
@@ -22,6 +22,12 @@ v0.8.1
 - artifactType classification
 - human intervention extraction
 - SourceStatus reporting
+- eventKey event identity
+- duplicateCount tracking
+- exact same-source event deduplication
+- deterministic lightweight summary
+- SourceStatus deduplication statistics
+- offline PowerShell 5.1 tests
 - daily log generation
 
 ## Architecture
@@ -33,16 +39,19 @@ source
   (Git / Codex / Manual Notes)
   ↓
 InternEvent
+  (artifactType / relevance / confidence)
   ↓
-artifactType / relevance
-  ↓
-filter
-  ↓
-confidence
+exact same-source deduplication
   ↓
 lightweight relation
   ↓
+filter
+  ↓
+deterministic lightweight summary
+  ↓
 daily markdown
+
+SourceStatus is a parallel status channel for source availability and pipeline counts.
 ```
 
 ## Important Design Decisions
@@ -54,6 +63,10 @@ daily markdown
 - 低相关事件进入人工确认区，而不是自动删除。
 - 当前版本保持本地 PowerShell 实现。
 - 配置缺失进入 SourceStatus，不进入实习事件。
+- 只折叠 eventKey 和身份字段均一致的同源事件。
+- Git、Codex、Manual Notes 永远不自动跨来源合并。
+- lightweight summary 只复用过滤后的标题和确定性计数，不调用 LLM。
+- eventKey 冲突保留全部事件并进入人工确认。
 
 ## Constraints
 
@@ -64,13 +77,33 @@ Do not:
 - 上传真实日志/session
 - 引入数据库
 - 引入外部服务
+- 使用 LLM 生成摘要
+- 自动跨来源语义合并
+
+## v0.9.0 Non-Goals
+
+- GitHub collector
+- weekly report
+- project status
+- semantic merge
+- LLM summary
 
 ## Future TODO
 
-- event deduplication
-- better summary
+- opt-in read-only GitHub event collection
 - project status
 - weekly report
+- evaluate stronger cross-source relation without automatic merging
+
+## Validation
+
+Run the offline Windows PowerShell 5.1 test suite with:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/Test-New-InternDailyDraft.ps1
+```
+
+The suite uses temporary fixed fixtures and does not require Pester or network access.
 
 ## Codex Working Rules
 

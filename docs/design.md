@@ -1,5 +1,7 @@
 # intern-skill Design
 
+Current version: v0.9.0.
+
 ## 1. Project Goal
 
 intern-skill is an AI-assisted engineering workflow memory agent.
@@ -28,18 +30,19 @@ source
   (Git / Codex / Manual Notes)
   ↓
 InternEvent
+  (artifactType / relevance / confidence)
   ↓
-artifactType / relevance
-  ↓
-filter
-  ↓
-confidence
+exact same-source deduplication
   ↓
 lightweight relation
   ↓
-SourceStatus
+filter
+  ↓
+deterministic lightweight summary
   ↓
 daily markdown
+
+source and pipeline status ──> SourceStatus ──> 数据源状态 section
 ```
 
 Layer responsibilities:
@@ -47,11 +50,13 @@ Layer responsibilities:
 - `source`: Local evidence inputs, including configured Git repositories, Codex JSONL sessions, and manually provided notes.
 - `InternEvent`: A normalized event object used to decouple source collection from report generation.
 - `artifactType / relevance`: File or activity classification plus a relevance judgment for whether the event belongs in the main report.
+- `confidence`: Evidence trust level. Git evidence is usually high confidence; Codex and manual notes are usually medium confidence; inferred content is low confidence.
+- `exact same-source deduplication`: Collapses only events with the same stable event key and matching identity fields. Cross-source events are never merged.
+- `lightweight relation`: Marks possible Git/Codex/manual relationships without changing event identity or removing evidence.
 - `filter`: Keyword-based include/exclude handling. Low-relevance or ambiguous content is moved to human review instead of being deleted silently.
-- `confidence`: Evidence trust level. Git evidence is usually high confidence; Codex and manual notes are usually medium confidence; inferred summaries are low confidence.
-- `lightweight relation`: Heuristic linking between Git events and Codex/manual events based on repository names, project keywords, file paths, and activity text.
-- `SourceStatus`: Non-event status reporting for source availability, configured paths, and collection counts.
-- `daily markdown`: The final draft with fixed internship-report sections and a human confirmation area.
+- `deterministic lightweight summary`: Selects existing filtered event titles with fixed ordering and count rules. It does not use an LLM or generate new technical claims.
+- `SourceStatus`: A parallel, non-event channel for source availability, configured paths, collection counts, and deduplication statistics.
+- `daily markdown`: The final draft with a short summary, fixed internship-report sections, source status, and a human confirmation area.
 
 ## 3. InternEvent Model
 
@@ -67,7 +72,13 @@ Each source item is normalized into an `InternEvent` with these fields:
 - `details`: Short event summary.
 - `evidence`: Minimal evidence reference, such as a commit hash, changed files, or a local session path.
 - `artifactType`: File/activity type, such as `source_code`, `test`, `demo`, `document`, `config`, `build`, or `unknown`.
+- `include`: Whether filtering places the event in the main report.
+- `needsHumanReview`: Whether the event must also appear in the human confirmation area.
 - `related`: Whether this event appears related to a Git event in the same date range.
+- `eventKey`: Stable in-memory event identity used for exact same-source deduplication.
+- `duplicateCount`: Number of exact source records represented by the retained event. The default is `1`.
+
+`artifactType` describes the engineering artifact. It does not identify whether a record is a commit, workspace scan, Codex session, or manual note. v0.9.0 does not add an `eventKind` or `dedupState` field; source record type is encoded only inside `eventKey`.
 
 `confidence` describes event truthfulness: did this activity likely happen?
 
@@ -75,7 +86,40 @@ Each source item is normalized into an `InternEvent` with these fields:
 
 These two values are intentionally separate. A high-confidence event can still be low relevance, such as a real local network issue that should not dominate an engineering report.
 
-## 4. Data Sources
+## 4. Exact Event Deduplication
+
+v0.9.0 performs exact same-source deduplication before relation and filtering.
+
+Stable event-key families are:
+
+- Git commit: `git|commit|<repository digest>|<commit digest>`
+- Git workspace: `git|workspace|<repository/date/artifact/files digests>`
+- Codex session: `codex|session|<session/date/actor digests>`
+- Manual note: `feishu|note|<notes path/date/line digests>`
+
+Identity parts are normalized and hashed locally with SHA-256, so raw local paths and note text are not embedded in the key. `eventKey` itself is not rendered in the daily Markdown.
+
+Deduplication rules:
+
+- An empty event key is retained and skipped by deduplication.
+- Matching keys collapse only when source, actor, category, artifact type, and normalized title also match.
+- The retained event increments `duplicateCount` and conservatively preserves include, relation, and human-review flags.
+- A key collision with different identity fields keeps every event, increments `dedupKeyCollisions`, and marks the events for human review.
+- Matching titles and `related=true` never cause event deduplication.
+- Git, Codex, and manual-note events are never automatically merged with one another.
+
+## 5. Deterministic Lightweight Summary
+
+The summary is generated after event filtering and uses no LLM.
+
+- Only included, non-problem events provide focus titles.
+- Existing titles are reused without rewriting their technical meaning.
+- Exact normalized duplicate titles are shown once in the summary only; underlying events remain unchanged.
+- Ordering is fixed by relevance, confidence, source priority (`git`, `feishu`, `codex`), and stable event identity.
+- `summary.maxItems` limits the number of focus titles and defaults to `3`.
+- Evidence, problem, review, and collapsed-duplicate counts are calculated from pipeline state.
+
+## 6. Data Sources
 
 ### Git
 
@@ -105,7 +149,7 @@ They provide:
 
 Codex events are summarized from JSONL session records. The script skips system/developer messages and does not copy full conversations into the report.
 
-v0.8.1 filters Codex records by their internal timestamp before generating summaries. File `LastWriteTime` is only a candidate-selection fallback, so old session content should not pollute the target date.
+v0.9.0 retains the v0.8.1 reliability behavior: Codex records are filtered by their internal timestamp before summaries are generated. File `LastWriteTime` is only a candidate-selection fallback, so old session content should not pollute the target date.
 
 ### Manual Notes
 
@@ -129,7 +173,7 @@ If manual notes are missing, the generator records that in `SourceStatus` instea
 
 ### GitHub
 
-GitHub is disabled by default. v0.8.1 reserves this configuration:
+GitHub is disabled by default. v0.9.0 retains this reserved configuration:
 
 ```json
 {
@@ -141,9 +185,9 @@ GitHub is disabled by default. v0.8.1 reserves this configuration:
 }
 ```
 
-When enabled, the current implementation only checks whether `gh` is available and authenticated. It does not collect PR review or workflow run events yet.
+When explicitly enabled, the implementation only checks whether local `gh` is available and authenticated. It does not collect PR, review, workflow, or other GitHub events.
 
-## SourceStatus
+## 7. SourceStatus
 
 Configuration and source availability are tracked separately from `InternEvent`.
 
@@ -153,10 +197,32 @@ Configuration and source availability are tracked separately from `InternEvent`.
 - Git repositories configured, commits found, and workspace changes found
 - Manual notes loaded/missing/disabled
 - GitHub disabled/enabled/unavailable
+- `eventsCollected`: event count before deduplication
+- `eventsAfterDedup`: event count after deduplication
+- `duplicatesCollapsed`: exact duplicate records collapsed
+- `dedupKeyCollisions`: conflicting records sharing an event key
 
 This avoids treating missing configuration as internship work.
 
-## 5. Design Decisions
+## 8. Configuration
+
+v0.9.0 adds optional local processing settings:
+
+```json
+{
+  "deduplication": {
+    "enabled": true
+  },
+  "summary": {
+    "enabled": true,
+    "maxItems": 3
+  }
+}
+```
+
+Existing configurations remain valid. Missing nodes use the defaults shown above.
+
+## 9. Design Decisions
 
 1. Git is the primary factual evidence source.
 
@@ -178,15 +244,29 @@ This avoids treating missing configuration as internship work.
 
    Missing manual notes, unavailable Git, and disabled GitHub are reported in `SourceStatus`.
 
-6. No direct GitHub API is used in v0.8.1.
+6. Exact duplicate removal must not become semantic merging.
 
-   The implementation stays local-first and PowerShell-based. GitHub CLI checks are optional and disabled by default. It does not automatically read PR review threads, GitHub Actions logs, or remote repository metadata.
+   v0.9.0 uses stable same-source identities only. Multiple sources describing the same work remain separate evidence.
 
-## 6. Current Limitations
+7. The lightweight summary must be deterministic.
+
+   It reuses filtered titles and pipeline counts. It does not call an LLM or infer a narrative.
+
+8. No GitHub event collection is implemented in v0.9.0.
+
+   The implementation stays local-first and PowerShell-based. GitHub CLI status checks are optional and disabled by default.
+
+## 10. Offline Validation
+
+`tests/Test-New-InternDailyDraft.ps1` runs without Pester or network access. It creates fixed Manual, Codex, and local Git fixtures under a temporary directory and covers old-config compatibility, exact deduplication, cross-source separation, collision handling, deterministic summary limits, and Windows path behavior.
+
+## 11. Current Limitations and Non-Goals
 
 - Codex summaries are heuristic and may still need human confirmation.
-- PR review content is not read automatically.
-- GitHub Actions results are not read automatically.
+- GitHub PR, review, workflow, and Actions events are not collected.
+- Weekly report generation is not implemented.
 - Long-term project state management is not implemented.
-- Event deduplication is limited to lightweight matching.
+- Cross-source semantic merging is not implemented.
+- The lightweight summary is not an LLM-generated narrative.
+- Exact deduplication intentionally leaves semantic or approximate duplicates untouched.
 - The generated daily log should always be treated as a draft.
