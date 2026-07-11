@@ -4,8 +4,8 @@ AI-assisted engineering workflow memory and internship daily log generator.
 
 ## Release Status
 
-- Latest released and installed version: v0.9.0
-- v0.10.0 local Feishu communication support: Unreleased candidate; not tagged, released, or installed
+- Current released version: v0.10.0 (2026-07-12)
+- Installation and skill discovery are environment-specific states and must be verified separately in each environment; this repository does not assert either state for the current machine.
 
 ## Overview
 
@@ -64,8 +64,8 @@ Licensed under the MIT License.
 - SourceStatus collection and deduplication counts
 - Human review support
 - Windows PowerShell workflow
-- Disabled-by-default local Feishu communication summary workflow (v0.10.0 development)
-- Dedicated `沟通与协作` routing with privacy-first review handling (v0.10.0 development)
+- Disabled-by-default local Feishu communication summary workflow (v0.10.0)
+- Dedicated `沟通与协作` routing with privacy-first review handling (v0.10.0)
 
 ## v0.9 Behavior
 
@@ -77,9 +77,9 @@ Licensed under the MIT License.
 
 ## Installation / 使用方式
 
-v0.9.0 is the latest released and installed version. Do not copy the Unreleased v0.10.0 candidate wholesale into the Codex skills directory.
+v0.10.0 is the current released version. Installation and skill discovery are separate, environment-specific operations; verify both in the target environment instead of inferring them from the repository release state.
 
-After v0.10.0 receives a separate installation approval, synchronize only this runtime manifest (运行时文件清单):
+For a separately approved v0.10.0 installation or update, synchronize only this runtime manifest (运行时文件清单):
 
 - `SKILL.md`
 - `agents/openai.yaml`
@@ -163,9 +163,9 @@ Existing v0.8.1 and v0.9.0 configuration structures remain backward compatible. 
 
 Manual Notes must be written by the user and already sanitized before the generator reads them. Do not paste or export original chats into Manual Notes, and never commit private note files.
 
-## Local Feishu Communication Workflow (v0.10.0 development)
+## Local Feishu Communication Workflow (v0.10.0)
 
-This optional workflow is local-only. It does not automatically read Feishu messages or client caches, call Feishu APIs, use OAuth, run a bot, or create a background service. It accepts only a summary that the user authors and responsibly sanitizes before submission. Pattern checks reduce accidental leakage risk, but they cannot prove that text is not copied from an original conversation. Do not paste chat originals.
+This optional workflow is local-only. It has no Feishu API, CLI, OAuth, bot, client-storage, or remote-service path and does not automatically read, summarize, search, export, or import Feishu chats or access client caches. It accepts only a summary that the user authors and responsibly sanitizes before submission. Pattern checks reduce accidental leakage risk, but they cannot prove that text is not copied from an original conversation. Do not paste chat originals.
 
 Its private `*.jsonl` file is local UTF-8 plaintext. Each row stores the user-authored, user-responsibly sanitized summary plus a locally generated record ID, timestamp, counterparty role, communication type, outcome, and scope. The input contract forbids raw Feishu messages.
 
@@ -251,7 +251,7 @@ The test suite uses temporary local fixtures and does not require Pester or netw
 
 ## Limitations
 
-- v0.9.0 does not implement a GitHub collector. The optional GitHub configuration only checks local `gh` availability and authentication state when explicitly enabled.
+- v0.10.0 does not implement a GitHub collector. The optional GitHub configuration only checks local `gh` availability and authentication state when explicitly enabled.
 - Does not collect PR, review, workflow, or GitHub Actions events.
 - Does not generate weekly reports or maintain long-term project status.
 - Does not perform cross-source semantic merging.

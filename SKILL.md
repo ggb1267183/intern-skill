@@ -7,7 +7,7 @@ description: Draft concise daily internship log drafts on Windows from configure
 
 Use this skill to prepare a daily internship log draft from local evidence and user-provided notes.
 
-Latest released and installed version: v0.9.0. v0.10.0 local communication support is an Unreleased candidate; it is not tagged, released, or installed.
+Current released version: v0.10.0 (2026-07-12). Installation and skill discovery are environment-specific states; verify both separately in the active environment.
 
 ## Operating Rules
 
@@ -83,7 +83,7 @@ Each event has:
 
 Deduplicate only events with the same non-empty `eventKey` and matching source identity fields. Never merge Git, Codex, and manual-note events with one another. Do not use matching titles or `related` as deduplication evidence. Keep key collisions, mark them for human review, and report them through `SourceStatus`.
 
-Prefer high-confidence evidence such as Git commits and explicit file changes. Treat Codex session summaries, Feishu notes, and manual notes as medium confidence. Treat model inference as low confidence. v0.9.0 does not collect PR review or CI events.
+Prefer high-confidence evidence such as Git commits and explicit file changes. Treat Codex session summaries, Feishu notes, and manual notes as medium confidence. Treat model inference as low confidence. v0.10.0 does not collect PR review or CI events.
 
 For accepted communication events, compose the title only from the generic role (`与指导老师` or `与同学`) and fixed communication action (`讨论技术问题`, `开展研发协作沟通`, `确认需求`, or `确认沟通结论`). Keep the sanitized summary only in details formatted as `沟通摘要：...；沟通类型：...；结果：...`. Review-only events may show an accepted sanitized summary in their details; hidden, private, sensitive, and rejected content has no draft representation.
 
@@ -118,7 +118,7 @@ The human confirmation section should help the user verify whether unrelated con
 
 ## Scope
 
-The latest release does not include a GitHub event collector, weekly reports, project status, cross-source semantic merging, or LLM-generated summaries. The optional GitHub configuration remains a local `gh` availability/authentication status check only. The v0.10.0 candidate accepts only local user-authored, user-responsibly sanitized communication summaries; it does not automatically read Feishu messages or client caches, and it does not summarize, read, search, export, import, or publish Feishu chats.
+The current v0.10.0 release does not include a GitHub event collector, weekly reports, project status, cross-source semantic merging, or LLM-generated summaries. The optional GitHub configuration remains a local `gh` availability/authentication status check only. Its local communication workflow accepts only local user-authored, user-responsibly sanitized communication summaries; it does not automatically read Feishu messages or client caches, and it does not summarize, read, search, export, import, or publish Feishu chats.
 
 Accepted deferred limits include the machine-timezone default date, plaintext JSONL without encryption/ACL/cleanup/retention management, inability to reliably detect OneDrive or other background synchronization on a local path, inability to attest a SUBST alias destination or backing medium, lack of full atomicity under extreme power loss, rare Chinese personal-name boundary misses, and no Feishu API/cache/automatic-import path. Directory choice, actual backing, and sync-policy verification remain the user's responsibility.
 

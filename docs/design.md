@@ -1,8 +1,8 @@
 # intern-skill Design
 
-Latest released and installed version: v0.9.0. v0.10.0 is an Unreleased candidate; it is not tagged, released, or installed.
+Current released version: v0.10.0 (2026-07-12). Installation and skill discovery are environment-specific states and must be verified separately in each environment; this repository does not assert either state for the current machine.
 
-Sections 1 through 11 describe the released v0.9.0 baseline. Section 12 describes the Unreleased v0.10.0 candidate design.
+Sections 1 through 11 describe the v0.9.0 baseline retained by v0.10.0. Section 12 describes the released v0.10.0 local Feishu communication design.
 
 ## 1. Project Goal
 
@@ -25,7 +25,7 @@ intern-skill should help record what happened during development, but it should 
 
 ## 2. Architecture
 
-v0.9.0 released pipeline:
+v0.9.0 baseline pipeline retained in v0.10.0:
 
 ```text
 source
@@ -262,7 +262,7 @@ Existing configurations remain valid. Missing nodes use the defaults shown above
 
 `tests/Test-New-InternDailyDraft.ps1` runs without Pester or network access. It creates fixed Manual, Codex, and local Git fixtures under a temporary directory and covers old-config compatibility, exact deduplication, cross-source separation, collision handling, deterministic summary limits, and Windows path behavior.
 
-## 11. v0.9.0 Released Limitations and Non-Goals
+## 11. v0.9.0 Baseline Limitations and Non-Goals
 
 - Codex summaries are heuristic and may still need human confirmation.
 - GitHub PR, review, workflow, and Actions events are not collected.
@@ -277,7 +277,7 @@ Existing configurations remain valid. Missing nodes use the defaults shown above
 
 ### 12.1 Scope and Trust Boundary
 
-The development feature adds one disabled-by-default local input path:
+The v0.10.0 release adds one disabled-by-default local input path:
 
 ```text
 PowerShell interactive helper

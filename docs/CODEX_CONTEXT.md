@@ -10,9 +10,8 @@ intern-skill
 
 ## Release and Development Status
 
-- Latest released, installed, and skill-discovered version: v0.9.0
-- Current development target: v0.10.0 Unreleased candidate
-- v0.10.0 is not tagged, released, or installed.
+- Current released version: v0.10.0 (2026-07-12)
+- Installation and skill discovery are environment-specific states and must be verified separately in each environment; this repository does not assert either state for the current machine.
 
 ## Completed Features
 
@@ -32,7 +31,7 @@ intern-skill
 - offline PowerShell 5.1 tests
 - daily log generation
 
-## v0.10.0 Work in Development
+## v0.10.0 Released Features
 
 - disabled-by-default local Feishu communication summary recording
 - interactive PowerShell input with `ConfigPath` as the only public parameter
@@ -115,7 +114,7 @@ Do not:
 - 自动读取、总结、搜索、导出或导入飞书聊天
 - 自动创建沟通记录目录
 
-## v0.9.0 Non-Goals
+## v0.10.0 Non-Goals
 
 - GitHub collector
 - weekly report
@@ -140,9 +139,9 @@ Do not:
 - Local path metadata cannot reliably identify OneDrive, enterprise sync clients, backup agents, or similar background synchronization. DriveType also cannot attest a SUBST alias destination, physical backing, or sync state; selecting, confirming, and verifying a private non-synchronized local absolute directory remains the user's responsibility.
 - The public template uses an explicit non-synchronized local placeholder for `outputDirectory`; replace it only after the user confirms the private absolute directory and its synchronization policy.
 
-## Future Installation Checklist
+## Environment-Specific Installation Checklist
 
-When v0.10.0 is reviewed and separately approved for installation, synchronize only this runtime manifest (运行时文件清单):
+For a separately approved v0.10.0 installation or update, synchronize only this runtime manifest (运行时文件清单):
 
 - `SKILL.md`
 - `agents/openai.yaml`

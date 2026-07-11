@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased - v0.10.0 development
+## v0.10.0 - 2026-07-12
 
-- Add a disabled-by-default, local-only interactive helper that accepts only user-authored, user-responsibly sanitized Feishu engineering communication summaries and does not automatically read Feishu messages or client caches.
+- Add a disabled-by-default, local-only interactive helper that accepts only user-authored, user-responsibly sanitized Feishu engineering communication summaries; it has no Feishu API, CLI, OAuth, bot, client-storage, or remote-service path and does not automatically read, summarize, search, export, or import Feishu chats or access client caches.
 - Add strict private JSONL validation, Windows PowerShell 5.1-safe UTF-8 append behavior, exclusive locking, bounded input, and record identity checks.
 - Harden local communication input against U+FEFF, non-canonical NFC, Unicode-adjacent ASCII paths/URLs/emails/IDs/mentions, quoted and unquoted credential assignments, explicit personal names, and expanded completion or ambiguity claims; document that pattern checks reduce risk but cannot prove input is not copied chat text, and explicitly forbid pasting chat originals.
 - Add a Feishu communication collector with timezone-aware daily filtering, privacy hiding, detailed SourceStatus counts, canonical fingerprints, and conflict isolation independent of the general deduplication switch.
@@ -16,8 +16,6 @@
 - Reject hard-linked daily JSONL targets before collector reads or writer opens; recheck collector safety while its read stream is held before `Length`/read/parse, and recheck writer safety while the exclusive stream is held. A failed collector recheck is `misconfigured` with zero counts/events, and linked/outside bytes remain unchanged.
 - Restrict Manual Notes to self-authored, already-sanitized content; forbid pasted/exported chat originals and committed private notes.
 - Add offline coverage for ConfigPath Git-ancestor/junction boundaries, root-to-leaf pure stubs, the DriveType seam, slash-form UNC zero-probe cases, real TEMP HardLinks, held-stream ConfigPath/collector rechecks, post-open writer rechecks, and executable shadow mutations that catch reversed traversal or deleted second checks. Document that local path checks cannot reliably detect OneDrive or other background synchronization or attest SUBST backing, so directory choice and verification remain the user's responsibility; public output and private-input examples now use explicit user-confirmed non-synchronized local placeholders instead of default `Documents` locations.
-
-v0.9.0 remains the latest released and installed version. v0.10.0 remains an Unreleased candidate; it is not tagged, released, or installed.
 
 ## v0.9.0 - 2026-07-10
 
