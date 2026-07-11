@@ -7,6 +7,18 @@
 
 $ErrorActionPreference = "Stop"
 
+$internDailyDraftDirectFileInvocation =
+    -not [string]::Equals($MyInvocation.InvocationName, ".", [System.StringComparison]::Ordinal) -and
+    (-not [string]::Equals($MyInvocation.InvocationName, "&", [System.StringComparison]::Ordinal) -or
+     [string]::IsNullOrWhiteSpace([string]$MyInvocation.ScriptName))
+
+try {
+$feishuCommunicationCommonPath = Join-Path $PSScriptRoot "FeishuCommunication.Common.ps1"
+if (-not (Test-Path -LiteralPath $feishuCommunicationCommonPath -PathType Leaf)) {
+    throw "Required communication helper is unavailable."
+}
+. $feishuCommunicationCommonPath
+
 function ConvertTo-AbsolutePath {
     param([string]$PathValue)
     if ([string]::IsNullOrWhiteSpace($PathValue)) {
@@ -39,6 +51,13 @@ function New-SourceStatus {
         gitWorkspaceChanges = 0
         gitStatus = "ok"
         manualNotesStatus = "missing"
+        feishuCommunicationStatus = "disabled"
+        feishuCommunicationRecordsRead = 0
+        feishuCommunicationRecordsAccepted = 0
+        feishuCommunicationRecordsFiltered = 0
+        feishuCommunicationRecordsHidden = 0
+        feishuCommunicationRecordsRejected = 0
+        feishuCommunicationConflicts = 0
         githubStatus = "disabled"
         eventsCollected = 0
         eventsAfterDedup = 0
@@ -809,7 +828,10 @@ function New-InternEvent {
         [string]$ArtifactType = "",
         [bool]$Related = $false,
         [string]$EventKey = "",
-        [int]$DuplicateCount = 1
+        [int]$DuplicateCount = 1,
+        [ValidateSet("standard", "communication", "review_only")]
+        [string]$ReportDisposition = "standard",
+        [string]$EventFingerprint = ""
     )
 
     if ([string]::IsNullOrWhiteSpace($Category)) {
@@ -827,6 +849,10 @@ function New-InternEvent {
     if ($DuplicateCount -lt 1) {
         $DuplicateCount = 1
     }
+    if ($ReportDisposition -eq "review_only") {
+        $Include = $false
+        $NeedsHumanReview = $true
+    }
 
     [pscustomobject]@{
         date = $Date
@@ -843,6 +869,8 @@ function New-InternEvent {
         needsHumanReview = $NeedsHumanReview
         related = $Related
         eventKey = $EventKey
+        eventFingerprint = $EventFingerprint
+        reportDisposition = $ReportDisposition
         duplicateCount = $DuplicateCount
     }
 }
@@ -860,13 +888,42 @@ function Remove-DuplicateInternEvents {
         $SourceStatus.eventsAfterDedup = $eventArray.Count
         $SourceStatus.duplicatesCollapsed = 0
         $SourceStatus.dedupKeyCollisions = 0
+        if ($SourceStatus.PSObject.Properties.Name -contains "feishuCommunicationConflicts") {
+            $SourceStatus.feishuCommunicationConflicts = 0
+        }
     }
-    if (-not $Enabled -or $eventArray.Count -eq 0) {
+    if ($eventArray.Count -eq 0) {
         return $eventArray
+    }
+
+    # Pre-scan communication keys so a missing fingerprint is still compared when
+    # another event with the same key has a fingerprint. This phase is mandatory
+    # even when ordinary deduplication is disabled.
+    $fingerprintedCommunicationKeys = @{}
+    foreach ($event in $eventArray) {
+        $isCommunication =
+            (ConvertTo-DedupIdentity ([string]$event.source)) -eq "feishu" -and
+            (ConvertTo-DedupIdentity ([string]$event.artifactType)) -eq "communication"
+        if (-not $isCommunication) {
+            continue
+        }
+        $eventKey = ""
+        if ($event.PSObject.Properties.Name -contains "eventKey") {
+            $eventKey = ConvertTo-DedupIdentity ([string]$event.eventKey)
+        }
+        $fingerprint = ""
+        if ($event.PSObject.Properties.Name -contains "eventFingerprint") {
+            $fingerprint = ([string]$event.eventFingerprint).Trim().ToLowerInvariant()
+        }
+        if (-not [string]::IsNullOrWhiteSpace($eventKey) -and
+            -not [string]::IsNullOrWhiteSpace($fingerprint)) {
+            $fingerprintedCommunicationKeys[$eventKey] = $true
+        }
     }
 
     $result = New-Object System.Collections.Generic.List[object]
     $groups = @{}
+    $communicationGroups = @{}
 
     foreach ($event in $eventArray) {
         $eventKey = ""
@@ -874,6 +931,107 @@ function Remove-DuplicateInternEvents {
             $eventKey = ConvertTo-DedupIdentity ([string]$event.eventKey)
         }
         if ([string]::IsNullOrWhiteSpace($eventKey)) {
+            [void]$result.Add($event)
+            continue
+        }
+
+        $isCommunication =
+            (ConvertTo-DedupIdentity ([string]$event.source)) -eq "feishu" -and
+            (ConvertTo-DedupIdentity ([string]$event.artifactType)) -eq "communication"
+
+        if ($isCommunication -and $fingerprintedCommunicationKeys.ContainsKey($eventKey)) {
+            if (-not $communicationGroups.ContainsKey($eventKey)) {
+                $communicationGroups[$eventKey] = [pscustomobject]@{
+                    variants = @{}
+                    retained = New-Object System.Collections.Generic.List[object]
+                }
+            }
+            $group = $communicationGroups[$eventKey]
+            $fingerprint = ""
+            if ($event.PSObject.Properties.Name -contains "eventFingerprint") {
+                $fingerprint = ([string]$event.eventFingerprint).Trim().ToLowerInvariant()
+            }
+            $variantKey = "missing"
+            if (-not [string]::IsNullOrWhiteSpace($fingerprint)) {
+                $variantKey = "fingerprint:$fingerprint"
+            }
+
+            if ($group.variants.ContainsKey($variantKey)) {
+                if ($Enabled) {
+                    $matchingEvent = $group.variants[$variantKey]
+                    $incomingCount = 1
+                    if ($event.PSObject.Properties.Name -contains "duplicateCount") {
+                        $incomingCount = [Math]::Max(1, [int]$event.duplicateCount)
+                    }
+                    $matchingEvent.duplicateCount = [Math]::Max(1, [int]$matchingEvent.duplicateCount) + $incomingCount
+                    $forceReviewOnly =
+                        ($matchingEvent.PSObject.Properties.Name -contains "reportDisposition" -and $matchingEvent.reportDisposition -eq "review_only") -or
+                        ($event.PSObject.Properties.Name -contains "reportDisposition" -and $event.reportDisposition -eq "review_only") -or
+                        $group.variants.Count -gt 1
+                    if ($forceReviewOnly) {
+                        $matchingEvent.include = $false
+                        $matchingEvent.needsHumanReview = $true
+                        if ($matchingEvent.PSObject.Properties.Name -contains "reportDisposition") {
+                            $matchingEvent.reportDisposition = "review_only"
+                        } else {
+                            $matchingEvent | Add-Member -NotePropertyName reportDisposition -NotePropertyValue "review_only" -Force
+                        }
+                    } else {
+                        $matchingEvent.include = [bool]($matchingEvent.include -or $event.include)
+                        $matchingEvent.needsHumanReview = [bool]($matchingEvent.needsHumanReview -or $event.needsHumanReview)
+                    }
+                    $matchingEvent.related = [bool]($matchingEvent.related -or $event.related)
+                    if ($null -ne $SourceStatus) {
+                        $SourceStatus.duplicatesCollapsed += $incomingCount
+                    }
+                    continue
+                }
+                if ($group.variants.Count -gt 1) {
+                    $event.include = $false
+                    $event.needsHumanReview = $true
+                    if ($event.PSObject.Properties.Name -contains "reportDisposition") {
+                        $event.reportDisposition = "review_only"
+                    } else {
+                        $event | Add-Member -NotePropertyName reportDisposition -NotePropertyValue "review_only" -Force
+                    }
+                }
+                [void]$group.retained.Add($event)
+                [void]$result.Add($event)
+                continue
+            }
+
+            if ($group.variants.Count -gt 0) {
+                foreach ($candidate in $group.retained) {
+                    $candidate.include = $false
+                    $candidate.needsHumanReview = $true
+                    if ($candidate.PSObject.Properties.Name -contains "reportDisposition") {
+                        $candidate.reportDisposition = "review_only"
+                    } else {
+                        $candidate | Add-Member -NotePropertyName reportDisposition -NotePropertyValue "review_only" -Force
+                    }
+                }
+                $event.include = $false
+                $event.needsHumanReview = $true
+                if ($event.PSObject.Properties.Name -contains "reportDisposition") {
+                    $event.reportDisposition = "review_only"
+                } else {
+                    $event | Add-Member -NotePropertyName reportDisposition -NotePropertyValue "review_only" -Force
+                }
+                if ($null -ne $SourceStatus) {
+                    $SourceStatus.dedupKeyCollisions++
+                    if ($SourceStatus.PSObject.Properties.Name -contains "feishuCommunicationConflicts") {
+                        $SourceStatus.feishuCommunicationConflicts++
+                    }
+                }
+            }
+
+            $group.variants[$variantKey] = $event
+            [void]$group.retained.Add($event)
+            [void]$result.Add($event)
+            continue
+        }
+
+        if (-not $Enabled) {
             [void]$result.Add($event)
             continue
         }
@@ -927,6 +1085,11 @@ function Remove-DuplicateInternEvents {
 
     if ($null -ne $SourceStatus) {
         $SourceStatus.eventsAfterDedup = $result.Count
+        if ($SourceStatus.PSObject.Properties.Name -contains "feishuCommunicationConflicts" -and
+            $SourceStatus.feishuCommunicationConflicts -gt 0 -and
+            $SourceStatus.feishuCommunicationStatus -eq "loaded") {
+            $SourceStatus.feishuCommunicationStatus = "partial"
+        }
     }
     return @($result.ToArray())
 }
@@ -950,6 +1113,21 @@ function Set-EventFilterState {
     )
 
     foreach ($event in $Events) {
+        $reportDisposition = "standard"
+        if ($event.PSObject.Properties.Name -contains "reportDisposition" -and
+            -not [string]::IsNullOrWhiteSpace([string]$event.reportDisposition)) {
+            $reportDisposition = [string]$event.reportDisposition
+        }
+        if ($reportDisposition -eq "review_only") {
+            $event.include = $false
+            $event.needsHumanReview = $true
+            continue
+        }
+        if ($reportDisposition -eq "communication") {
+            $event.include = $true
+            continue
+        }
+
         $text = Get-EventFilterText $event
         $includeMatch = Test-KeywordMatch $text $Filters.includeKeywords
         $excludeMatch = Test-KeywordMatch $text $Filters.excludeKeywords
@@ -1484,11 +1662,294 @@ function Get-ManualFeishuEvents {
         if ([string]::IsNullOrWhiteSpace($line)) {
             continue
         }
-        $title = Get-ShortTitle $line
+        $displayLine = ConvertTo-FeishuPrivacySafeDisplayText $line
+        $title = Get-ShortTitle $displayLine
         $category = Get-EventCategory $line
+        $artifactType = Get-ArtifactType $line
+        $relevance = Get-EventRelevance $line $artifactType
         $eventKey = New-StableEventKey "feishu" "note" @($notesPath, $Date, $line)
-        [void]$result.Add((New-InternEvent -Date $Date -Source "feishu" -Category $category -Actor "human" -Title $title -Details $line -Evidence $notesPath -Confidence "medium" -EventKey $eventKey))
+        [void]$result.Add((New-InternEvent -Date $Date -Source "feishu" -Category $category -Actor "human" -Title $title -Details $displayLine -Evidence "" -Confidence "medium" -Relevance $relevance -ArtifactType $artifactType -EventKey $eventKey))
     }
+    return $result
+}
+
+function Reset-FeishuCommunicationCounts {
+    param([object]$SourceStatus)
+
+    $SourceStatus.feishuCommunicationRecordsRead = 0
+    $SourceStatus.feishuCommunicationRecordsAccepted = 0
+    $SourceStatus.feishuCommunicationRecordsFiltered = 0
+    $SourceStatus.feishuCommunicationRecordsHidden = 0
+    $SourceStatus.feishuCommunicationRecordsRejected = 0
+    $SourceStatus.feishuCommunicationConflicts = 0
+}
+
+function Get-FeishuCommunicationOutcomeText {
+    param([string]$Outcome)
+
+    switch ($Outcome) {
+        "confirmed" { return "沟通结论已确认" }
+        "pending" { return "沟通事项待跟进" }
+        "blocked" { return "沟通事项存在阻塞" }
+        default { return "沟通内容已讨论" }
+    }
+}
+
+function Get-FeishuCommunicationTypeText {
+    param([string]$CommunicationType)
+
+    switch ($CommunicationType) {
+        "technical_discussion" { return "技术讨论" }
+        "collaboration" { return "协作沟通" }
+        "requirement_confirmation" { return "需求确认" }
+        "conclusion_confirmation" { return "结论确认" }
+        default { return "研发沟通" }
+    }
+}
+
+function Get-FeishuCommunicationTitle {
+    param(
+        [string]$CounterpartyRole,
+        [string]$CommunicationType
+    )
+
+    $roleText = switch ($CounterpartyRole) {
+        "mentor" { "与指导老师" }
+        "peer" { "与同学" }
+        default { "与研发协作方" }
+    }
+    $actionText = switch ($CommunicationType) {
+        "technical_discussion" { "讨论技术问题" }
+        "collaboration" { "开展研发协作沟通" }
+        "requirement_confirmation" { "确认需求" }
+        "conclusion_confirmation" { "确认沟通结论" }
+        default { "开展研发沟通" }
+    }
+    return "$roleText$actionText"
+}
+
+function Get-FeishuCommunicationEvents {
+    param(
+        [object]$Config,
+        [string]$Date,
+        [string]$RepositoryRoot,
+        [object]$SourceStatus
+    )
+
+    $result = New-Object System.Collections.Generic.List[object]
+    $limits = Get-FeishuCommunicationLimits
+    Reset-FeishuCommunicationCounts $SourceStatus
+
+    try {
+        $settings = Get-FeishuCommunicationSettings $Config $RepositoryRoot
+    } catch {
+        $SourceStatus.feishuCommunicationStatus = "misconfigured"
+        return $result
+    }
+    $SourceStatus.feishuCommunicationStatus = $settings.status
+    if ($settings.status -ne "configured") {
+        return $result
+    }
+
+    try {
+        $recordPath = Get-FeishuRecordPath $settings.recordsDirectory $Date
+    } catch {
+        $SourceStatus.feishuCommunicationStatus = "misconfigured"
+        return $result
+    }
+    if (-not (Test-FeishuRecordTargetSafety $recordPath $settings.recordsDirectory)) {
+        $SourceStatus.feishuCommunicationStatus = "misconfigured"
+        return $result
+    }
+    if (-not (Test-Path -LiteralPath $recordPath -PathType Leaf)) {
+        $SourceStatus.feishuCommunicationStatus = "missing_input"
+        return $result
+    }
+
+    $bytes = $null
+    $stream = $null
+    try {
+        $stream = Open-FeishuCommunicationReadStream $recordPath
+    } catch {
+        Reset-FeishuCommunicationCounts $SourceStatus
+        $SourceStatus.feishuCommunicationStatus = "read_error"
+        return $result
+    }
+
+    try {
+        try {
+            $postOpenTargetSafe = Test-FeishuRecordTargetSafety `
+                -RecordPath $recordPath `
+                -RecordsDirectory $settings.recordsDirectory `
+                -RequireExistingFile $true
+        } catch {
+            $postOpenTargetSafe = $false
+        }
+        if (-not $postOpenTargetSafe) {
+            Reset-FeishuCommunicationCounts $SourceStatus
+            $SourceStatus.feishuCommunicationStatus = "misconfigured"
+            return $result
+        }
+
+        $streamRead = Read-FeishuCommunicationBytesFromStream $stream
+        if (-not $streamRead.valid) {
+            Reset-FeishuCommunicationCounts $SourceStatus
+            if ($streamRead.code -eq "file_boundary") {
+                $SourceStatus.feishuCommunicationStatus = "invalid_input"
+            } else {
+                $SourceStatus.feishuCommunicationStatus = "read_error"
+            }
+            return $result
+        }
+        $bytes = $streamRead.bytes
+    } catch {
+        Reset-FeishuCommunicationCounts $SourceStatus
+        $SourceStatus.feishuCommunicationStatus = "read_error"
+        return $result
+    } finally {
+        if ($null -ne $stream) {
+            $stream.Dispose()
+        }
+    }
+
+    try {
+        $text = ConvertFrom-FeishuUtf8Bytes $bytes
+    } catch {
+        Reset-FeishuCommunicationCounts $SourceStatus
+        $SourceStatus.feishuCommunicationStatus = "invalid_input"
+        return $result
+    }
+
+    $physicalLines = New-Object System.Collections.Generic.List[string]
+    $rawLines = @([regex]::Split($text, "\n"))
+    for ($lineIndex = 0; $lineIndex -lt $rawLines.Count; $lineIndex++) {
+        $line = $rawLines[$lineIndex]
+        if ($lineIndex -lt ($rawLines.Count - 1) -and
+            $line.EndsWith("`r", [System.StringComparison]::Ordinal)) {
+            $line = $line.Substring(0, $line.Length - 1)
+        }
+        if (-not [string]::IsNullOrWhiteSpace($line)) {
+            [void]$physicalLines.Add($line)
+        }
+    }
+    if ($physicalLines.Count -eq 0) {
+        $SourceStatus.feishuCommunicationStatus = "missing_input"
+        return $result
+    }
+    if ($physicalLines.Count -gt $limits.maxRecords) {
+        Reset-FeishuCommunicationCounts $SourceStatus
+        $SourceStatus.feishuCommunicationStatus = "invalid_input"
+        return $result
+    }
+
+    foreach ($line in @($physicalLines.ToArray())) {
+        $SourceStatus.feishuCommunicationRecordsRead++
+
+        if ($line.IndexOf("`r", [System.StringComparison]::Ordinal) -ge 0) {
+            $SourceStatus.feishuCommunicationRecordsRejected++
+            continue
+        }
+
+        try {
+            $lineBytes = ConvertTo-FeishuUtf8Bytes $line
+        } catch {
+            $SourceStatus.feishuCommunicationRecordsRejected++
+            continue
+        }
+        if ($lineBytes.Length -gt $limits.maxLineBytes) {
+            $SourceStatus.feishuCommunicationRecordsRejected++
+            continue
+        }
+        if (-not (Test-FeishuCommunicationJsonShape $line)) {
+            $SourceStatus.feishuCommunicationRecordsRejected++
+            continue
+        }
+
+        try {
+            $record = $line | ConvertFrom-Json -ErrorAction Stop
+        } catch {
+            $SourceStatus.feishuCommunicationRecordsRejected++
+            continue
+        }
+        try {
+            $validation = Test-FeishuCommunicationRecord $record
+        } catch {
+            $SourceStatus.feishuCommunicationRecordsRejected++
+            continue
+        }
+        if (-not $validation.valid) {
+            $SourceStatus.feishuCommunicationRecordsRejected++
+            continue
+        }
+
+        $sensitiveCategory = Get-FeishuSensitiveCategory $validation.normalizedSummary
+        if ([string]$record.scope -eq "private" -or -not [string]::IsNullOrWhiteSpace($sensitiveCategory)) {
+            $SourceStatus.feishuCommunicationRecordsHidden++
+            continue
+        }
+
+        try {
+            $localTime = [System.TimeZoneInfo]::ConvertTime($validation.occurredAt, $settings.timeZone)
+        } catch {
+            $SourceStatus.feishuCommunicationRecordsRejected++
+            continue
+        }
+        if ($localTime.ToString("yyyy-MM-dd", [System.Globalization.CultureInfo]::InvariantCulture) -ne $Date) {
+            $SourceStatus.feishuCommunicationRecordsFiltered++
+            continue
+        }
+
+        $normalizedRecord = [pscustomobject][ordered]@{
+            schemaVersion = 1
+            recordId = [string]$record.recordId
+            occurredAt = [string]$record.occurredAt
+            counterpartyRole = [string]$record.counterpartyRole
+            communicationType = [string]$record.communicationType
+            safeSummary = [string]$validation.normalizedSummary
+            outcome = [string]$record.outcome
+            scope = [string]$record.scope
+        }
+        try {
+            $fingerprint = Get-FeishuCommunicationFingerprint $normalizedRecord
+        } catch {
+            $SourceStatus.feishuCommunicationRecordsRejected++
+            continue
+        }
+
+        $disposition = Get-FeishuCommunicationDisposition $normalizedRecord.scope $normalizedRecord.safeSummary
+        $include = ($disposition -eq "communication")
+        $needsReview = ($disposition -eq "review_only")
+        $title = Get-FeishuCommunicationTitle $normalizedRecord.counterpartyRole $normalizedRecord.communicationType
+        $details = "沟通摘要：$($normalizedRecord.safeSummary)；沟通类型：$(Get-FeishuCommunicationTypeText $normalizedRecord.communicationType)；结果：$(Get-FeishuCommunicationOutcomeText $normalizedRecord.outcome)"
+        $eventKey = New-StableEventKey "feishu" "communication" @($normalizedRecord.recordId)
+        [void]$result.Add((New-InternEvent `
+            -Date $Date `
+            -Source "feishu" `
+            -Category "communication" `
+            -Actor "human" `
+            -Title $title `
+            -Details $details `
+            -Evidence "" `
+            -Confidence "medium" `
+            -Include $include `
+            -NeedsHumanReview $needsReview `
+            -Relevance $(if ($include) { "high" } else { "medium" }) `
+            -ArtifactType "communication" `
+            -EventKey $eventKey `
+            -ReportDisposition $disposition `
+            -EventFingerprint $fingerprint
+        ))
+        $SourceStatus.feishuCommunicationRecordsAccepted++
+    }
+
+    if ($SourceStatus.feishuCommunicationRecordsRejected -eq $SourceStatus.feishuCommunicationRecordsRead) {
+        $SourceStatus.feishuCommunicationStatus = "invalid_input"
+    } elseif ($SourceStatus.feishuCommunicationRecordsRejected -gt 0) {
+        $SourceStatus.feishuCommunicationStatus = "partial"
+    } else {
+        $SourceStatus.feishuCommunicationStatus = "loaded"
+    }
+
     return $result
 }
 
@@ -1546,6 +2007,9 @@ function Get-GitHubEvents {
 
 function Test-ProblemEvent {
     param([object]$Event)
+    if ((ConvertTo-DedupIdentity ([string]$Event.artifactType)) -eq "communication") {
+        return $false
+    }
     $text = Get-EventFilterText $Event
     return ($Event.category -eq "issue" -or (Test-KeywordMatch $text @("问题", "失败", "error", "fail", "blocker")))
 }
@@ -1563,12 +2027,24 @@ function Get-LightweightDailySummary {
 
     $filteredEvents = @($Events)
     $includedEvents = @($filteredEvents | Where-Object { $_.include })
-    $problemEvents = @($includedEvents | Where-Object { Test-ProblemEvent $_ })
-    $completedEvents = @($includedEvents | Where-Object { -not (Test-ProblemEvent $_) })
-    $reviewEvents = @($filteredEvents | Where-Object { $_.needsHumanReview })
+    $standardIncludedEvents = @($includedEvents | Where-Object {
+        -not ($_.PSObject.Properties.Name -contains "reportDisposition") -or
+        [string]::IsNullOrWhiteSpace([string]$_.reportDisposition) -or
+        $_.reportDisposition -eq "standard"
+    })
+    $communicationEvents = @($includedEvents | Where-Object {
+        $_.artifactType -eq "communication" -and $_.reportDisposition -eq "communication"
+    })
+    $problemEvents = @($standardIncludedEvents | Where-Object { Test-ProblemEvent $_ })
+    $completedEvents = @($standardIncludedEvents | Where-Object { -not (Test-ProblemEvent $_) })
+    $reviewEvents = @($filteredEvents | Where-Object {
+        $_.needsHumanReview -or
+        ($_.PSObject.Properties.Name -contains "reportDisposition" -and $_.reportDisposition -eq "review_only")
+    })
+    $focusEvents = @($completedEvents + $communicationEvents)
 
     $rankedEvents = New-Object System.Collections.Generic.List[object]
-    foreach ($event in $completedEvents) {
+    foreach ($event in $focusEvents) {
         $relevanceRank = switch ([string]$event.relevance) {
             "high" { 0 }
             "medium" { 1 }
@@ -1628,7 +2104,8 @@ function Get-LightweightDailySummary {
         focusTitles = @($focusTitles.ToArray())
         gitCount = @($includedEvents | Where-Object { $_.source -eq "git" }).Count
         codexCount = @($includedEvents | Where-Object { $_.source -eq "codex" }).Count
-        manualCount = @($includedEvents | Where-Object { $_.source -eq "feishu" }).Count
+        manualCount = @($includedEvents | Where-Object { $_.source -eq "feishu" -and $_.artifactType -ne "communication" }).Count
+        feishuCommunicationCount = $communicationEvents.Count
         problemCount = $problemEvents.Count
         reviewCount = $reviewEvents.Count
         duplicatesCollapsed = $duplicatesCollapsed
@@ -1647,7 +2124,7 @@ function Add-DailySummarySection {
     } else {
         Add-Line $Lines "- 工作重点：$($Summary.focusTitles -join '；')"
     }
-    Add-Line $Lines "- 证据概况：Git $($Summary.gitCount) 项、Codex $($Summary.codexCount) 项、人工笔记 $($Summary.manualCount) 项；问题 $($Summary.problemCount) 项；待确认 $($Summary.reviewCount) 项；同源重复折叠 $($Summary.duplicatesCollapsed) 条"
+    Add-Line $Lines "- 证据概况：Git $($Summary.gitCount) 项、Codex $($Summary.codexCount) 项、人工笔记 $($Summary.manualCount) 项、飞书沟通摘要 $($Summary.feishuCommunicationCount) 项；问题 $($Summary.problemCount) 项；待确认 $($Summary.reviewCount) 项；同源重复折叠 $($Summary.duplicatesCollapsed) 条"
 }
 
 function Format-EventLine {
@@ -1710,16 +2187,22 @@ function Add-SourceStatusSection {
         Add-Line $Lines "- Git status: $($SourceStatus.gitStatus)"
     }
     Add-Line $Lines "- Manual notes: $($SourceStatus.manualNotesStatus)"
+    Add-Line $Lines "- Feishu communication: $($SourceStatus.feishuCommunicationStatus); $($SourceStatus.feishuCommunicationRecordsRead) read, $($SourceStatus.feishuCommunicationRecordsAccepted) accepted, $($SourceStatus.feishuCommunicationRecordsFiltered) filtered, $($SourceStatus.feishuCommunicationRecordsHidden) hidden, $($SourceStatus.feishuCommunicationRecordsRejected) rejected, $($SourceStatus.feishuCommunicationConflicts) conflicts"
     Add-Line $Lines "- GitHub: $($SourceStatus.githubStatus)"
     Add-Line $Lines "- Event pipeline: $($SourceStatus.eventsCollected) collected, $($SourceStatus.eventsAfterDedup) after dedup, $($SourceStatus.duplicatesCollapsed) duplicates collapsed, $($SourceStatus.dedupKeyCollisions) key collisions"
 }
 
-$resolvedConfig = ConvertTo-AbsolutePath $ConfigPath
-if (-not (Test-Path -LiteralPath $resolvedConfig -PathType Leaf)) {
-    throw "Config file not found: $ConfigPath"
+try {
+    $configRead = Read-FeishuLocalConfig $ConfigPath
+} catch {
+    throw "Config file is unavailable."
 }
 
-$config = Get-Content -LiteralPath $resolvedConfig -Raw -Encoding UTF8 | ConvertFrom-Json
+if (-not $configRead.valid) {
+    throw "Config file is not valid strict UTF-8 JSON."
+}
+$config = $configRead.value
+$repositoryRoot = Split-Path -Parent $PSScriptRoot
 $configuredGit = ""
 if ($config.PSObject.Properties.Name -contains "gitExecutable") {
     $configuredGit = $config.gitExecutable
@@ -1771,6 +2254,10 @@ foreach ($event in (Get-ManualFeishuEvents $config.feishu $Date $sourceStatus)) 
     [void]$events.Add($event)
 }
 
+foreach ($event in (Get-FeishuCommunicationEvents $config $Date $repositoryRoot $sourceStatus)) {
+    [void]$events.Add($event)
+}
+
 foreach ($event in (Get-CodexSessionEvents $config.codex $startTime $endTime $Date $filters $sourceStatus)) {
     [void]$events.Add($event)
 }
@@ -1804,11 +2291,22 @@ $eventArray = @(Remove-DuplicateInternEvents $eventArray $sourceStatus $deduplic
 $eventArray = @(Set-RelatedEvents $eventArray)
 $filteredEvents = @(Set-EventFilterState $eventArray $filters)
 $includedEvents = @($filteredEvents | Where-Object { $_.include })
-$reviewEvents = @($filteredEvents | Where-Object { $_.needsHumanReview })
-$problemEvents = @($includedEvents | Where-Object { Test-ProblemEvent $_ })
-$completedEvents = @($includedEvents | Where-Object { -not (Test-ProblemEvent $_) })
-$agentEvents = @($includedEvents | Where-Object { $_.actor -eq "agent" })
-$humanEvents = @($includedEvents | Where-Object { $_.actor -eq "human" -or $_.source -eq "feishu" -or $_.source -eq "git" })
+$standardIncludedEvents = @($includedEvents | Where-Object {
+    -not ($_.PSObject.Properties.Name -contains "reportDisposition") -or
+    [string]::IsNullOrWhiteSpace([string]$_.reportDisposition) -or
+    $_.reportDisposition -eq "standard"
+})
+$communicationEvents = @($includedEvents | Where-Object {
+    $_.artifactType -eq "communication" -and $_.reportDisposition -eq "communication"
+})
+$reviewEvents = @($filteredEvents | Where-Object {
+    $_.needsHumanReview -or
+    ($_.PSObject.Properties.Name -contains "reportDisposition" -and $_.reportDisposition -eq "review_only")
+})
+$problemEvents = @($standardIncludedEvents | Where-Object { Test-ProblemEvent $_ })
+$completedEvents = @($standardIncludedEvents | Where-Object { -not (Test-ProblemEvent $_) })
+$agentEvents = @($standardIncludedEvents | Where-Object { $_.actor -eq "agent" })
+$humanEvents = @($standardIncludedEvents | Where-Object { $_.actor -eq "human" -or $_.source -eq "feishu" -or $_.source -eq "git" })
 
 if ($summaryEnabled) {
     $summary = Get-LightweightDailySummary $filteredEvents $summaryMaxItems $sourceStatus
@@ -1818,6 +2316,10 @@ if ($summaryEnabled) {
 
 Add-Line $lines "# 今日完成工作"
 Add-EventSection $lines $completedEvents "- [待人工确认] 暂无经过过滤确认的实习相关完成项，请结合人工确认区补充。"
+Add-Line $lines
+
+Add-Line $lines "# 沟通与协作"
+Add-EventSection $lines $communicationEvents "- 暂无进入正文的工程沟通摘要。"
 Add-Line $lines
 
 Add-Line $lines "# 遇到的问题"
@@ -1848,6 +2350,9 @@ Add-Line $lines "- [ ] 是否删除无关内容"
 Add-Line $lines "- [ ] 是否确认Git记录"
 Add-Line $lines "- [ ] 是否确认Agent描述准确"
 Add-Line $lines "- [ ] 是否补充人工判断"
+if ($sourceStatus.feishuCommunicationStatus -eq "missing_input") {
+    Add-Line $lines "- [ ] 今天是否有需要通过录入助手补充的飞书研发沟通"
+}
 if ($reviewEvents.Count -gt 0) {
     Add-Line $lines
     Add-Line $lines "待确认事件："
@@ -1856,6 +2361,13 @@ if ($reviewEvents.Count -gt 0) {
 
 Set-Content -LiteralPath $draftPath -Value $lines -Encoding UTF8
 Write-Output $draftPath
+} catch {
+    if ($internDailyDraftDirectFileInvocation) {
+        [Console]::Error.WriteLine("Intern daily draft generation failed.")
+        exit 1
+    }
+    throw
+}
 
 
 

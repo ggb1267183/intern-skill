@@ -1,6 +1,6 @@
 {
   "timezone": "Asia/Shanghai",
-  "outputDirectory": "%USERPROFILE%\\Documents\\intern-logs",
+  "outputDirectory": "D:\\replace-with-user-confirmed-non-synced-local-directory\\intern-logs",
   "gitExecutable": "",
   "gitRepositories": [
     "D:\\your-project\\repository"
@@ -54,7 +54,11 @@
     "mode": "manual",
     "manualNotesPath": "",
     "manualNotesDirectory": "",
-    "note": "Feishu is used as a manual notes source. Paste or export notes to manualNotesPath when available. Do not commit private notes."
+    "note": "Use only self-authored, already-sanitized manual notes. Do not paste or export chat originals. Do not commit private notes."
+  },
+  "feishuCommunication": {
+    "enabled": false,
+    "recordsDirectory": ""
   },
   "github": {
     "enabled": false,

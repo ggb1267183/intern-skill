@@ -1,7 +1,7 @@
 interface:
   display_name: "intern.skill"
-  short_description: "Draft internship logs with exact dedup and human review."
-  default_prompt: "Use $intern-skill to draft today's internship log from configured local evidence with exact same-source deduplication, a deterministic summary, SourceStatus counts, and human confirmation."
+  short_description: "Draft internship logs from configured local evidence."
+  default_prompt: "Use $intern-skill to draft a concise internship log from configured local evidence; write a self-authored, already-sanitized engineering communication summary to local records only when I explicitly request it; ordinary Feishu chat summarization, reading, or export requests are out of scope."
 
 policy:
   allow_implicit_invocation: true
