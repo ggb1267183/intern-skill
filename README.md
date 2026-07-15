@@ -4,14 +4,15 @@ AI-assisted engineering workflow memory and internship daily log generator.
 
 ## Release Status
 
-- Current released version: v0.10.0 (2026-07-12)
-- Installation and skill discovery are environment-specific states and must be verified separately in each environment; this repository does not assert either state for the current machine.
+- Current released version: v0.11.0 (2026-07-15)
+- The v0.10.0 self-authored, already-sanitized manual communication workflow remains backward compatible.
+- Installation, skill discovery, schedule registration, and tenant authorization are environment-specific states and must be verified separately in each environment.
 
 ## Overview
 
-intern-skill turns local engineering activity into structured daily internship log drafts. It reads short evidence from Codex sessions, Git repository activity, manual notes, and an optional local private communication record, performs exact same-source event deduplication, and produces a concise Markdown report with a deterministic lightweight summary, confidence labels, source statistics, a dedicated communication section, and a human review area.
+intern-skill turns local engineering activity into structured daily internship log drafts. It reads short evidence from Codex sessions, Git repository activity, manual notes, and optional private communication state, performs exact same-source event deduplication, and produces a concise Markdown report with a deterministic lightweight summary, confidence labels, source statistics, a dedicated communication section, and a human review area.
 
-The tool is designed for local-first workflows. It does not upload private code, read remote services by default, or replace human technical judgment.
+The tool is designed for local-first workflows. It does not upload private code, read remote services by default, or replace human technical judgment. The v0.11.0 release adds one tightly scoped, default-off official Feishu read-only path; it is not general permission to read, search, summarize, or export chats.
 
 ## 项目简介
 
@@ -66,6 +67,9 @@ Licensed under the MIT License.
 - Windows PowerShell workflow
 - Disabled-by-default local Feishu communication summary workflow (v0.10.0)
 - Dedicated `沟通与协作` routing with privacy-first review handling (v0.10.0)
+- Default-off, explicitly authorized official Feishu read-only polling with in-memory raw-message handling (v0.11.0)
+- Local pre-redaction, prompt-injection isolation, fixed no-tool DeepSeek Chat Completions JSON Object requests, strict local output rejection, DPAPI credentials, HMAC references, private idempotency state, and fixed SourceStatus counters (v0.11.0)
+- Independently gated, default-off official Feishu SDK long-connection receiver for `im.message.receive_v1` and `im.message.recalled_v1`, with fast enqueue, HMAC deduplication, recall tombstones, gap/watermark tracking, and coverage only from an established continuous connection (v0.11.0)
 
 ## v0.9 Behavior
 
@@ -77,18 +81,13 @@ Licensed under the MIT License.
 
 ## Installation / 使用方式
 
-v0.10.0 is the current released version. Installation and skill discovery are separate, environment-specific operations; verify both in the target environment instead of inferring them from the repository release state.
+v0.11.0 is the current released version. Installation and skill discovery remain separate, environment-specific operations; verify both in the target environment instead of inferring them from the repository release state.
 
-For a separately approved v0.10.0 installation or update, synchronize only this runtime manifest (运行时文件清单):
+For a separately approved v0.11.0 installation or update, use `references/runtime-manifest.json` as the single source of truth. It includes the existing collector runtime plus `package.json`, the generated and reviewed `package-lock.json`, the official SDK event bridge, event settings/state/worker modules, and the event initializer/receiver. Build dependencies from that lockfile with `npm ci --ignore-scripts --no-audit --no-fund`; the lockfile must continue to match the exact dependency pin and must never be hand-authored or fabricated.
 
-- `SKILL.md`
-- `agents/openai.yaml`
-- `references/config.template.json`
-- `scripts/New-InternDailyDraft.ps1`
-- `scripts/Add-FeishuCommunication.ps1`
-- `scripts/FeishuCommunication.Common.ps1`
+Preserve any existing private `references/config.local.json`. Do not install `tests`, `docs`, `examples`, `README.md`, or `CHANGELOG.md` into the runtime skill directory. Installation remains a separate, explicit operation.
 
-Preserve any existing private `references/config.local.json`. Do not install `tests`, `docs`, `examples`, `README.md`, or `CHANGELOG.md` into the runtime skill directory. Installation is a separate, explicit operation.
+This manifest is documentation, not an installation action. Preserve private config, credential, state, and output files; never synchronize tests, docs, examples, repository metadata, `node_modules`, or private data into the runtime skill directory. The filename `agents/openai.yaml` is retained because it is the Codex agent-metadata convention, not the runtime model provider.
 
 ## Configuration / 配置
 
@@ -159,6 +158,12 @@ Replace the `outputDirectory` and `manualNotesDirectory` placeholders only after
 
 Existing v0.8.1 and v0.9.0 configuration structures remain backward compatible. Their actual `ConfigPath` and values must still pass the v0.10.0 allowed-local-drive, strict UTF-8/JSON, root-to-leaf reparse, and ConfigPath HardLink gates. If `deduplication` or `summary` is missing, v0.9.0 defaults to enabling both features and uses `summary.maxItems=3`.
 
+When `codex.sessionsDirectory` points to the standard `...\.codex\sessions` directory, the generator also scans its sibling `archived_sessions` directory so same-day archived conversations remain available to the draft. Set `codex.maxSessions` to `0` to scan every matching session for the day; a positive value keeps an explicit cap.
+
+The public template also contains `feishuReadOnlyCollection` with `enabled=false`, the source-defined minimum read-only scope names, `provider=deepseek_chat_completions`, blank credential/model/state/assertion references, blank `dataPolicyMode`, and `dataPolicyAccepted=false`. These names grant nothing and do not prove organization approval. Missing or disabled v0.11.0 configuration leaves all remote, credential, model, lock, and state seams untouched, so existing v0.10.0 private configurations keep the manual workflow and generator behavior without opting into collection.
+
+Its separate strict 13-field `feishuEventReceiver` node is also disabled. Fixed package, version, event, application-scope, queue, coverage, and edit-reconciliation names grant nothing; all four operational acknowledgements remain false until the local initializer verifies the corresponding live console/admin steps.
+
 `gitRepositories` 只会读取显式配置的仓库，不会自动扫描本机项目。请不要把包含真实路径、私有仓库地址、飞书内容或本地 session 的配置文件提交到公开仓库。
 
 Manual Notes must be written by the user and already sanitized before the generator reads them. Do not paste or export original chats into Manual Notes, and never commit private note files.
@@ -211,6 +216,94 @@ For an automated CLI run whose standard input is redirected on Windows PowerShel
 
 The helper generates one candidate record ID before it calls the writer. The writer uses strict UTF-8 and an exclusive file lock, then checks that candidate against existing IDs while holding the lock. It fails closed without regenerating or retrying a collision. An existing daily JSONL must not be a HardLink: the collector checks the records directory, ancestors, and target from root to leaf before opening, opens one read-only stream, repeats the reparse/HardLink checks while that same stream is held, and only then permits `Length`, read, UTF-8 decoding, or JSON parsing. A failed collector recheck reports `misconfigured`, keeps every communication count at zero, and creates no event. The writer likewise checks before opening and again while the exclusive stream is held before appending. Pre-write validation failures leave existing and outside-link bytes unchanged. This is not a power-loss transaction: an extreme interruption can leave a truncated final line, which the collector rejects while retaining earlier valid records.
 
+## Official Feishu Read-Only Collection (v0.11.0)
+
+This released path is independent of the v0.10.0 manual-summary helper. It is disabled by default and uses user identity only. Stable user and tenant identifiers are kept only in the DPAPI OAuth credential, not duplicated in configuration. An enabled private config binds the expected app, exact OAuth scopes, `provider=deepseek_chat_completions`, an exact DeepSeek model, every direct chat as an exact `open_id`/`chat_id` mapping, two expiring config-bound local operator assertions, `dataPolicyMode=deepseek_public_data_policy_accepted`, `dataPolicyAccepted=true`, a nonblank `dataPolicyAssertionReference`, and a private local state directory. The initializer recommends `deepseek-v4-flash` by default, but the selected exact model remains explicitly bound. The effective group scope is the intersection of chats visible to the authorized user and chats the app/bot is permitted to read. The public template intentionally contains no real identifiers, models, credential names, paths, or assertions.
+
+The collector uses documented Feishu Open Platform endpoints only. First authorization uses authorization-code OAuth with random `state`, PKCE S256, a registered loopback callback, and the v2 token endpoint; secrets and returned identity fields go directly to current-user DPAPI. Every `feishu_user_oauth` write uses the same reference lock and `credentialInstanceId + generation` CAS. Refresh explicitly sends the exact scope set for permission reduction. The source-defined UAT set is exactly `offline_access`, `im:chat:read`, `im:message:readonly`, `im:message.p2p_msg:get_as_user`, and `im:message.group_msg:get_as_user`. Missing any required grant or receiving write permission fails closed.
+
+The canonical ordinal scope-set hash recorded by message-history assertions is `77edf97c4e7e1b4e47474c80f8627b2f6774d189b0ab453be8cab43fcb2df8f8`. Assertions signed for a former scope set must be recreated rather than migrated.
+
+The poller is best-effort and isolates direct chats, groups, topics, and participants. It dynamically enumerates current-user-visible groups, validates each chat, and reads the ordinary chat history available to the app/bot in the target date window. One failed group or mapping lowers the source status but does not discard successful direct or group candidates. Topic roots, replies to older roots, and withdrawal completeness remain `unverifiable`; successful candidates may therefore be published from a `partial` run without claiming complete coverage. Bot membership or permission failures expose only fixed counts/status, never group names or IDs.
+
+Before model submission, local meaning-preserving redaction replaces credentials, tokens, query-bearing URLs, email, phone numbers, file paths, Feishu IDs, mentions, configured sensitive aliases, and prompt-injection phrases while retaining ordinary project/module/problem/action/result context. Messages remain untrusted data and cannot request tools or networking. Model extraction uses fixed DeepSeek Chat Completions requests with `thinking.type=disabled`, `response_format.type=json_object`, `tool_choice=none`, and `stream=false`; no tools, MCP servers, file access, browser access, code execution, or background mode are offered. DeepSeek publishes no equivalent `store=false`, ZDR, organization/project binding, or no-tool strict JSON Schema guarantee. JSON Object mode is therefore only a transport constraint: every response must still pass local strict JSON, schema, enum, message-reference, length, sensitive-residual, and full-message-reproduction rejection before a candidate is accepted. Abstract paraphrases are allowed only when supported by cited message indexes.
+
+Controlled live acceptance requires the operator to accept DeepSeek's default disk cache, the fact that the exact retention period is not publicly fixed, and the public data policy before any real Feishu message is submitted. `dataPolicyMode=deepseek_public_data_policy_accepted`, `dataPolicyAccepted=true`, and the `model_data_policy` local assertion record that local decision only; they are not ZDR and do not prove external or organization approval.
+
+Feishu user OAuth tokens, both local policy assertions, the DeepSeek API key, and the HMAC key are stored by reference using Windows current-user DPAPI. The model credential uses kind `deepseek_api_key`; Feishu, DeepSeek, and HMAC credentials each carry a random instance ID. A local assertion records a hashed Windows SID issuer, interactive-local source, canonical config hash, bound credential instances/subjects/scopes/model/data-policy mode, issue time, and at most 24 hours of validity. Its integrity is current-user DPAPI, so it is a local operator attestation only; it does not prove organization approval.
+
+Before each protected call, the collector re-reads Feishu, DeepSeek, and HMAC credentials plus both assertions; any generation/instance rotation fails closed. The one-shot wrapper generates a cryptographic `runId`; collector adds a random nonce and HMAC-signs the config/date/window, full status summary, state hash, three credential bindings, and assertion digest. Both processes derive the only accepted handoff name from `runId` below the Windows Known Folder `LocalApplicationData\\intern-skill\\run-handoffs-v1` root; caller-supplied paths and environment-variable overrides are not accepted. The three controlled directories require the current SID as owner, a protected private DACL, and stable native directory handles held across leaf-file operations. The generator atomically creates a consumed record keyed by `runId + nonce` and bound to the signed run fields, so an intact controlled store rejects copied handoffs and allows only one concurrent consumer. Directory or leaf replacement during an operation, substitution, credential rotation, or collector/generator state replacement also fails closed. This is not tamper-proof storage against code already running as the same Windows user: that principal can ultimately delete the ledger or replace its user-owned storage between runs, after which durable replay rejection cannot be guaranteed. The product therefore intentionally makes only the narrower intact-store copy/concurrency claim; system-level replay protection would require a separately administered service or immutable store that is not implemented here. The former public status override no longer exists. The v0.10 manual path remains independent and compatible.
+
+The exact live permission set must be reviewed in the target tenant; synthetic tests do not prove authorization. A bot must be explicitly admitted to each covered group and granted the required read-only event capability. Bot removal/disablement, tenant-policy changes, external or cross-tenant groups, encrypted or otherwise special groups without the required events, subscription downtime, and index-watermark gaps all make that scope unverifiable. No send, reply, forward, edit, delete, reaction, or publication permission is in scope. Official references read through 2026-07-14: [refresh user access token](https://open.feishu.cn/document/authentication-management/access-token/refresh-user-access-token?lang=zh-CN), [group list](https://open.feishu.cn/document/server-docs/group/chat/list?lang=zh-CN), [get chat](https://open.feishu.cn/document/server-docs/group/chat/get-2), [message history](https://open.feishu.cn/document/server-docs/im-v1/message/list), [topic/thread behavior](https://open.feishu.cn/document/im-v1/message/thread-introduction), [scope list](https://open.feishu.cn/document/server-docs/application-scope/scope-list), [long-connection event setup](https://open.feishu.cn/document/server-docs/event-subscription-guide/event-subscription-configure-/request-url-configuration-case?lang=zh-CN), [message receive event](https://open.feishu.cn/document/server-docs/im-v1/message/events/receive?lang=zh-CN), [message recall event](https://open.feishu.cn/document/uAjLw4CM/ukTMukTMukTM/reference/im-v1/message/events/recalled), and the [official Node SDK](https://github.com/larksuite/node-sdk).
+
+### Official long-connection event receiver
+
+The second-stage receiver is independently default-off under the strict 13-field `feishuEventReceiver` node. It pins `@larksuiteoapi/node-sdk` to `1.70.0` and subscribes only to `im.message.receive_v1` and `im.message.recalled_v1`. The bridge callback only appends a bounded in-memory queue record and returns; redaction, DeepSeek extraction, validation, and safe-candidate persistence run in the PowerShell worker outside the three-second callback budget. Raw event payloads are never written to state, logs, Markdown, or exception text.
+
+On Windows PowerShell 5.1, the host leaves process-global console encoding unchanged. The strict startup decoder accepts either no prefix or exactly one runtime-generated leading transport BOM, then requires `{` immediately; double BOM, whitespace, zero-width, and other prefixes fail closed. The App Secret is restricted to visible ASCII so the redirected writer is deterministic across supported Windows encodings. The App ID and App Secret cross only that redirected stream. One receiver lock covers probes and continuous operation, the current-SID-only pipe is duplex for Node compatibility, partial startup failures terminate the child, and only exact allowlisted stage codes are accepted; arbitrary stderr, exception text, identifiers, secrets, and paths are never forwarded.
+
+Do not confuse its application-identity setup with the five exact user OAuth polling scopes. The event receiver requires the application scopes `im:message.group_msg` and `im:message:readonly`, robot capability, long-connection mode, published events, required administrator approval, and bot membership in each target group. Those application grants are recorded only as local acknowledgements; they are not added to or substituted for the exact UAT set. The worker further restricts event handling to the current user's dynamically enumerated visible-group allowlist.
+
+The receiver deduplicates by HMAC-derived `message_id`, applies recall tombstones, records connection epochs, `coverageStart`, `watermark`, sequence counts, and sticky gap state, and persists only validated safe candidates. Coverage begins only after the SDK reports ready and remains continuous only while no queue overflow, reconnect discontinuity, protocol fault, or processing failure creates a gap. It never backfills or claims coverage before `coverageStart`. Feishu does not provide a message-edit event in this contract, so edits are reconciled only by the daily poller (`editCoverage=daily_poll_reconciliation`); neither the receiver nor poller claims complete historical topics, old replies, edits, or withdrawals.
+
+The same DeepSeek policy gate applies to event messages: the operator must explicitly authorize sending locally redacted Feishu engineering text to DeepSeek and accept the applicable third-party processing, default disk cache, unknown exact retention, and public data-policy risk. No event callback can bypass the local assertions, credential binding, meaning-preserving redaction, strict response validation, or human-review routing.
+
+Preflight validates the two local assertions, bound user OAuth identity and scopes, bounded group enumeration, and each selected chat's metadata without reading message bodies, calling the model, reading prior state, taking the state lock, or writing state. Public full collection and `-NoPersist` regenerate the short-lived proof in the same call. Before any body read, a no-private-data canary must prove the exact selected model accepts the fixed DeepSeek Chat Completions JSON Object contract, with thinking disabled, `tool_choice=none`, no tools, and streaming disabled; returned JSON and the exact model must pass local validation. The release acceptance completed this flow against one controlled polling environment; every other environment must pass its own authorization and policy gates.
+
+After preparing a private local config and DPAPI credential references in an approved environment, the intended command order is:
+
+```powershell
+# First authorization opens the browser and receives a loopback callback. Enter the App Secret only in the local hidden prompt.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Initialize-FeishuOAuth.ps1 -ConfigPath references/config.local.json
+
+# Enter each direct open_id/chat_id/role locally. The wizard verifies p2p_target_id and never sends a discovery message.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Initialize-FeishuDirectChats.ps1 -ConfigPath references/config.local.json
+
+# Enter the DeepSeek key only in the hidden local prompt. The initializer recommends deepseek-v4-flash,
+# records explicit public-data-policy/default-disk-cache acceptance, generates HMAC material, and binds the private config.
+# It is initialization-only: existing model/HMAC envelopes are never overwritten, and a failed post-check rolls this run back.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Initialize-InternDeepSeek.ps1 -ConfigPath references/config.local.json
+
+# These are local operator assertions, not proof of organization approval.
+# No organization-approval importer is exposed without a verifiable signed or equivalently trusted external source.
+# Each assertion reference is inferred from the validated private config and is not printed or supplied on the command line.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/New-InternLocalPolicyAssertion.ps1 -ConfigPath references/config.local.json -AssertionType message_history
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/New-InternLocalPolicyAssertion.ps1 -ConfigPath references/config.local.json -AssertionType model_data_policy
+
+# Re-run Preflight after creating both assertions. It checks config-bound local assertions, UAT identity/scope, bounded group discovery, and chat metadata.
+# It must not fetch message bodies, invoke the model, read prior state, acquire the state lock, or write state.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Collect-FeishuDailyCommunication.ps1 -ConfigPath references/config.local.json -Preflight
+
+# -NoPersist regenerates and validates the in-memory proof but never writes state.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Collect-FeishuDailyCommunication.ps1 -ConfigPath references/config.local.json -Date 2026-07-12 -NoPersist
+
+# Persisted collection must use the same one-shot wrapper as scheduling so the current collector status is safely passed to the generator.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Invoke-InternDailyScheduledRun.ps1 -ConfigPath references/config.local.json -Date 2026-07-12
+```
+
+After the live polling draft succeeds, prepare the long-connection receiver locally. Generate and review `package-lock.json` from the exact `package.json` pin before live use; `node_modules` remains private and Git-ignored:
+
+```powershell
+npm ci --ignore-scripts --no-audit --no-fund
+
+# First keep this probe running while selecting long connection and publishing both events in the Feishu console.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Start-FeishuEventReceiver.ps1 -ConfigPath references/config.local.json -ConnectionProbe
+
+# After robot capability, application scopes, event publication, approval, and group admission are true, enable the strict node.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Initialize-FeishuEventReceiver.ps1 -ConfigPath references/config.local.json
+
+# Recreate both config-bound policies, then start the receiver. Omit DurationSeconds for continuous operation.
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Start-FeishuEventReceiver.ps1 -ConfigPath references/config.local.json -DurationSeconds 300
+```
+
+Scheduling is fixed to `18:00`, `Asia/Shanghai`, and `same_day`. The registration function returns the validated definition to its caller, while the script CLI emits only a fixed preview-success message by default. Neither path creates a Windows task unless the user separately authorizes `-Apply` after confirming the current Windows user, complete v0.11 config, and private state-directory ownership. A scheduled run uses the same mandatory short-lived proof gate:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Register-InternDailySchedule.ps1 -ConfigPath references/config.local.json
+```
+
+The runtime authorization, endpoint, scope, topic, model, and state contract is in `references/feishu-read-only.md`.
+
 ## Generate Daily Log
 
 ```powershell
@@ -243,6 +336,16 @@ The generated daily log uses these sections:
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/Test-New-InternDailyDraft.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File tests/Test-Add-FeishuCommunication.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/Test-Collect-FeishuDailyCommunication.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/Test-FeishuOAuth.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/Test-FeishuProcessE2E.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/Test-InternCredential.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/Test-InternDailySchedule.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/Test-FeishuEventSettings.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/Test-FeishuEventState.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/Test-FeishuEventWorker.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File tests/Test-FeishuEventDraft.ps1
+node tests/Test-FeishuEventBridge.js
 $codexHome = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE ".codex" }
 python -X utf8 (Join-Path $codexHome "skills\.system\skill-creator\scripts\quick_validate.py") .
 ```
@@ -261,7 +364,13 @@ The test suite uses temporary local fixtures and does not require Pester or netw
 - The generator's default date follows the machine timezone; pass `-Date` explicitly when it differs from the configured timezone.
 - Private JSONL remains plaintext without built-in encryption, ACL hardening, cleanup, or retention management.
 - Exclusive append is not fully atomic under extreme power loss.
-- The conservative Chinese personal-name check can still miss rare surname or name boundaries.
-- Feishu API access, client-cache reading, and automatic message import remain out of scope.
+- The released v0.10.0 manual-summary helper's conservative Chinese personal-name check can still miss rare surname or name boundaries; users must submit only self-authored, already-sanitized summaries.
+- v0.11.0 meaning-preserving redaction cannot prove that every organization-specific alias is sensitive; list known aliases in private `sensitiveAliases` and review every candidate.
+- v0.10.0 has no Feishu API path. The v0.11.0 release exposes only a separately authorized official read-only collector; arbitrary Feishu reading/search/export, write APIs, client-cache/client-storage/browser access, and UI scraping remain out of scope.
+- Release acceptance included one controlled real polling run whose persisted Markdown contained safe engineering communication candidates. That result does not attest another tenant's OAuth grant, message permissions, local-assertion truth, exact DeepSeek model behavior, or data-policy decision.
+- Polling cannot prove complete withdrawal observation. Thread history has no start/end-time parameters, so production does not fetch full thread history; topic/thread boundaries yield `partial` and `topicWindowStatus=unverifiable`.
+- The long connection has no historical backfill or globally recoverable sequence guarantee. Coverage starts only at a ready continuous watermark; reconnect, queue, protocol, or processing gaps remain visible and permanently prevent a completeness claim for the affected interval. Message edits are observed only by later daily polling reconciliation. The release acceptance machine reached only the official SDK `ready` probe; the target engineering group did not admit the bot under its administrator policy, so real receive/recall events were not accepted and the receiver remains disabled.
+- DeepSeek exposes no public `store=false`, ZDR, organization/project binding, or no-tool strict JSON Schema guarantee. Its default disk cache, unknown exact retention period, and public data policy must be accepted before controlled live use; local flags and assertions record only the operator's decision and do not prove external approval.
+- First-use credential-store directory creation is followed by root-to-leaf revalidation before any envelope write. A same-user adversarial race could still leave empty directory metadata outside the intended path, but cannot pass the post-create gate or persist credential bytes there; pre-create and verify the private store to remove this first-use metadata window.
 - UNC (including forward-slash UNC), device, mapped-network-drive, unavailable-drive, reparse-backed config, and hard-linked daily JSONL paths are deliberately unsupported in v0.10.0; `recordsDirectory` must remain on an allowed local drive and drive-absolute.
 - Local drive classification cannot prove that OneDrive, another sync client, or a backup agent is absent. It also cannot attest a SUBST alias destination, physical backing, or sync state; users must select, confirm, and verify a private non-synchronized local location.

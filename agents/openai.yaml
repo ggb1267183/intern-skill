@@ -1,7 +1,7 @@
 interface:
   display_name: "intern.skill"
   short_description: "Draft internship logs from configured local evidence."
-  default_prompt: "Use $intern-skill to draft a concise internship log from configured local evidence; write a self-authored, already-sanitized engineering communication summary to local records only when I explicitly request it; ordinary Feishu chat summarization, reading, or export requests are out of scope."
+  default_prompt: "Use $intern-skill to draft a concise internship log from configured local evidence, preserving v0.10 compatibility and applying the explicitly authorized, default-off v0.11 polling boundary, exact separated user/application scopes, meaning-preserving redaction, DPAPI-bound DeepSeek/HMAC policy gates, and human review. Ordinary Feishu reading, searching, summarizing, or export requests remain out of scope; keep the SDK event receiver disabled whenever bot admission, event publication, or administrator approval is unavailable, and never claim coverage before a continuous watermark."
 
 policy:
   allow_implicit_invocation: true

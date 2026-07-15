@@ -265,8 +265,18 @@ function New-TestGeneratorShadow {
     New-Item -ItemType Directory -Path $scriptsDirectory -Force | Out-Null
     $shadowGenerator = Join-Path $scriptsDirectory "New-InternDailyDraft.ps1"
     $shadowCommon = Join-Path $scriptsDirectory "FeishuCommunication.Common.ps1"
+    $shadowReadOnlyCommon = Join-Path $scriptsDirectory "FeishuReadOnly.Common.ps1"
+    $shadowCredentialCommon = Join-Path $scriptsDirectory "InternCredential.Common.ps1"
+    $shadowOpenAICommon = Join-Path $scriptsDirectory "DeepSeekCommunicationExtraction.Common.ps1"
+    $shadowEventSettingsCommon = Join-Path $scriptsDirectory "FeishuEventSettings.Common.ps1"
+    $shadowEventStateCommon = Join-Path $scriptsDirectory "FeishuEventState.Common.ps1"
     Copy-Item -LiteralPath (Join-Path $RepositoryRoot "scripts\New-InternDailyDraft.ps1") -Destination $shadowGenerator
     Copy-Item -LiteralPath (Join-Path $RepositoryRoot "scripts\FeishuCommunication.Common.ps1") -Destination $shadowCommon
+    Copy-Item -LiteralPath (Join-Path $RepositoryRoot "scripts\FeishuReadOnly.Common.ps1") -Destination $shadowReadOnlyCommon
+    Copy-Item -LiteralPath (Join-Path $RepositoryRoot "scripts\InternCredential.Common.ps1") -Destination $shadowCredentialCommon
+    Copy-Item -LiteralPath (Join-Path $RepositoryRoot "scripts\DeepSeekCommunicationExtraction.Common.ps1") -Destination $shadowOpenAICommon
+    Copy-Item -LiteralPath (Join-Path $RepositoryRoot "scripts\FeishuEventSettings.Common.ps1") -Destination $shadowEventSettingsCommon
+    Copy-Item -LiteralPath (Join-Path $RepositoryRoot "scripts\FeishuEventState.Common.ps1") -Destination $shadowEventStateCommon
     return [pscustomobject]@{
         root = $shadowRoot
         generator = $shadowGenerator
@@ -620,11 +630,23 @@ try {
         Assert-TestTrue (-not $oldConfigRaw.Contains('"summary"')) "Fixture unexpectedly contains summary config."
         Assert-TestTrue (Test-Path -LiteralPath $oldDraftPath -PathType Leaf) "Old config did not generate a draft."
         Assert-TestTrue ($oldDraftContent.Contains("# 今日摘要")) "Default summary was not enabled for the old config."
+        Assert-TestContains $oldDraftContent "完善intern-skill日志生成能力" "The v0.10 manual communication path stopped rendering records."
+        Assert-TestContains $oldDraftContent "Feishu read-only collection: disabled" "A missing v0.11 node changed the v0.10 read-only status."
         $pipelineLine = @($oldDraftContent -split '\r?\n' | Where-Object { $_ -like "- Event pipeline:*" } | Select-Object -First 1)
         Assert-TestEqual 1 $pipelineLine.Count "Event pipeline status line is missing."
         $match = [regex]::Match([string]$pipelineLine[0], '(\d+) duplicates collapsed')
         Assert-TestTrue $match.Success "Old config output does not report duplicate counts."
         Assert-TestTrue ([int]$match.Groups[1].Value -gt 0) "Old config did not use default deduplication."
+
+        $disabledConfig = $oldConfigRaw | ConvertFrom-Json
+        $disabledConfig.outputDirectory = Join-Path $testRoot "中文 空格\输出 禁用只读"
+        $disabledConfig | Add-Member -MemberType NoteProperty -Name feishuReadOnlyCollection -Value ([pscustomobject]@{ enabled = $false })
+        $disabledConfigPath = Join-Path $testRoot "中文 空格\config disabled readonly.json"
+        Write-TestJsonFile $disabledConfigPath $disabledConfig
+        $disabledDraftPath = [string](. $generatorPath -ConfigPath $disabledConfigPath -Date $fixtureDate)
+        $disabledDraft = Get-Content -LiteralPath $disabledDraftPath -Raw -Encoding UTF8
+        Assert-TestContains $disabledDraft "完善intern-skill日志生成能力" "Explicitly disabled v0.11 configuration changed the v0.10 manual path."
+        Assert-TestContains $disabledDraft "Feishu read-only collection: disabled" "Explicitly disabled v0.11 configuration did not preserve disabled status."
     }
 
     Invoke-TestCase "Manual 完全重复行折叠" {
@@ -675,6 +697,72 @@ try {
         Assert-TestEqual 0 $dedupStatus.duplicatesCollapsed "Codex duplicate count should remain zero."
     }
 
+    Invoke-TestCase "Codex 当日归档 session 全量采集" {
+        $caseRoot = Join-Path $testRoot ("codex-archived-" + [guid]::NewGuid().ToString("N"))
+        $sessionsDirectory = Join-Path $caseRoot "sessions"
+        $archivedSessionsDirectory = Join-Path $caseRoot "archived_sessions"
+        New-Item -ItemType Directory -Path $sessionsDirectory, $archivedSessionsDirectory -Force | Out-Null
+
+        for ($index = 0; $index -lt 21; $index++) {
+            $sessionId = [guid]::NewGuid().ToString()
+            $sessionPath = Join-Path $archivedSessionsDirectory ("rollout-2026-07-10T11-{0:D2}-00-{1}.jsonl" -f $index, $sessionId)
+            Write-TestJsonLines $sessionPath @(
+                (New-TestCodexRecord ("2026-07-10T11:{0:D2}:00" -f $index) "user_message" "user" "处理 intern-skill 归档会话 $index"),
+                (New-TestCodexRecord ("2026-07-10T11:{0:D2}:30" -f $index) "agent_message" "assistant" "测试 intern-skill 归档会话 $index")
+            )
+        }
+
+        $config = [pscustomobject]@{
+            sessionsDirectory = $sessionsDirectory
+            parseSessionContent = $true
+            maxSessions = 0
+            maxSessionLines = 100
+            maxTitleChars = 50
+            maxDetailsChars = 200
+        }
+        $status = New-SourceStatus
+        $events = @(Get-CodexSessionEvents $config $fixtureStart $fixtureEnd $fixtureDate $filters $status)
+        $archivedEvents = @($events | Where-Object {
+            ([string]$_.evidence).StartsWith("archived_sessions\", [System.StringComparison]::OrdinalIgnoreCase)
+        })
+
+        Assert-TestEqual 21 $events.Count "maxSessions=0 should retain every same-day archived session."
+        Assert-TestEqual 21 $archivedEvents.Count "Archived sessions were not identified in evidence."
+        Assert-TestEqual 21 $status.codexSessionsScanned "Archived session scan count is incorrect."
+        Assert-TestEqual 21 $status.codexSessionsIncluded "Archived session include count is incorrect."
+    }
+
+    Invoke-TestCase "Codex 活动与归档目录中的同一 session 只采集一次" {
+        $caseRoot = Join-Path $testRoot ("codex-archive-race-" + [guid]::NewGuid().ToString("N"))
+        $sessionsDirectory = Join-Path $caseRoot "sessions"
+        $datedSessionsDirectory = Join-Path $sessionsDirectory "2026\07\10"
+        $archivedSessionsDirectory = Join-Path $caseRoot "archived_sessions"
+        New-Item -ItemType Directory -Path $datedSessionsDirectory, $archivedSessionsDirectory -Force | Out-Null
+
+        $sessionName = "rollout-2026-07-10T12-00-00-$([guid]::NewGuid().ToString()).jsonl"
+        $records = @(
+            (New-TestCodexRecord "2026-07-10T12:00:00" "user_message" "user" "处理 intern-skill 归档竞态"),
+            (New-TestCodexRecord "2026-07-10T12:01:00" "agent_message" "assistant" "测试 intern-skill 归档竞态")
+        )
+        Write-TestJsonLines (Join-Path $datedSessionsDirectory $sessionName) $records
+        Write-TestJsonLines (Join-Path $archivedSessionsDirectory $sessionName) $records
+
+        $config = [pscustomobject]@{
+            sessionsDirectory = $sessionsDirectory
+            parseSessionContent = $true
+            maxSessions = 0
+            maxSessionLines = 100
+            maxTitleChars = 50
+            maxDetailsChars = 200
+        }
+        $status = New-SourceStatus
+        $events = @(Get-CodexSessionEvents $config $fixtureStart $fixtureEnd $fixtureDate $filters $status)
+
+        Assert-TestEqual 1 $events.Count "The same Codex rollout was collected twice across active and archived directories."
+        Assert-TestEqual 1 $status.codexSessionsScanned "The same Codex rollout should count as one scanned session."
+        Assert-TestEqual 1 $status.codexSessionsIncluded "The same Codex rollout should count as one included session."
+    }
+
     Invoke-TestCase "Git Codex Manual 标题相同但不合并" {
         $gitEvents = @(Get-GitEvents $repoPath $fixtureStart $fixtureEnd $fixtureDate (New-SourceStatus))
         $codexEvents = @(Get-CodexSessionEvents $fixtureConfig.codex $fixtureStart $fixtureEnd $fixtureDate $filters (New-SourceStatus))
@@ -694,6 +782,52 @@ try {
         $deduped = @(Remove-DuplicateInternEvents @($gitShared, $codexShared, $manualShared) $dedupStatus $true)
         Assert-TestEqual 3 $deduped.Count "Cross-source events with matching titles were incorrectly merged."
         Assert-TestEqual 0 $dedupStatus.duplicatesCollapsed "Cross-source events must not increment duplicate count."
+    }
+
+    Invoke-TestCase "Git 与 Codex 项目 token 仅建立轻量关联" {
+        $gitReference = New-InternEvent -Date $fixtureDate -Source "git" -Category "general" -Actor "human" -Title "推进 git-only-project" -Confidence "high" -Include $true -NeedsHumanReview $false -Relevance "high" -ArtifactType "source_code" -EventKey "fixture|git-reference"
+        $codexReference = New-InternEvent -Date $fixtureDate -Source "codex" -Category "general" -Actor "agent" -Title "推进 codex-only-project" -Confidence "medium" -Include $true -NeedsHumanReview $false -Relevance "medium" -ArtifactType "unknown" -EventKey "fixture|codex-reference"
+        $feishuGit = New-InternEvent -Date $fixtureDate -Source "feishu" -Category "general" -Actor "human" -Title "沟通甲" -Details "跟进 git-only-project" -Confidence "low" -Include $false -NeedsHumanReview $true -Relevance "low" -ArtifactType "communication" -EventKey "fixture|feishu-git"
+        $feishuCodex = New-InternEvent -Date $fixtureDate -Source "feishu" -Category "general" -Actor "human" -Title "沟通乙" -Details "跟进 codex-only-project" -Confidence "medium" -Include $true -NeedsHumanReview $false -Relevance "high" -ArtifactType "communication" -EventKey "fixture|feishu-codex"
+        $unrelated = New-InternEvent -Date $fixtureDate -Source "feishu" -Category "general" -Actor "human" -Title "沟通丙" -Details "跟进 isolated-project" -Confidence "low" -Include $false -NeedsHumanReview $true -Relevance "low" -ArtifactType "communication" -EventKey "fixture|unrelated"
+        $events = @($gitReference, $codexReference, $feishuGit, $feishuCodex, $unrelated)
+        $snapshots = @($events | ForEach-Object {
+            [pscustomobject]@{
+                reference = $_
+                source = [string]$_.source
+                actor = [string]$_.actor
+                title = [string]$_.title
+                details = [string]$_.details
+                confidence = [string]$_.confidence
+                relevance = [string]$_.relevance
+                include = [bool]$_.include
+                needsHumanReview = [bool]$_.needsHumanReview
+                eventKey = [string]$_.eventKey
+            }
+        })
+
+        $result = @(Set-RelatedEvents $events)
+
+        Assert-TestEqual 5 $result.Count "Lightweight relation must not merge or remove events."
+        for ($index = 0; $index -lt $result.Count; $index++) {
+            $snapshot = $snapshots[$index]
+            $event = $result[$index]
+            Assert-TestTrue ([object]::ReferenceEquals($snapshot.reference, $event)) "Lightweight relation replaced an event object."
+            Assert-TestEqual $snapshot.source ([string]$event.source) "Lightweight relation changed source identity."
+            Assert-TestEqual $snapshot.actor ([string]$event.actor) "Lightweight relation changed actor identity."
+            Assert-TestEqual $snapshot.title ([string]$event.title) "Lightweight relation changed the title."
+            Assert-TestEqual $snapshot.details ([string]$event.details) "Lightweight relation changed event details."
+            Assert-TestEqual $snapshot.confidence ([string]$event.confidence) "Lightweight relation changed confidence."
+            Assert-TestEqual $snapshot.relevance ([string]$event.relevance) "Lightweight relation changed relevance."
+            Assert-TestEqual $snapshot.include ([bool]$event.include) "Lightweight relation changed include."
+            Assert-TestEqual $snapshot.needsHumanReview ([bool]$event.needsHumanReview) "Lightweight relation changed human-review state."
+            Assert-TestEqual $snapshot.eventKey ([string]$event.eventKey) "Lightweight relation changed event identity."
+        }
+        Assert-TestFalse $gitReference.related "Git reference must not relate to its own corpus."
+        Assert-TestFalse $codexReference.related "Codex reference must not relate to its own corpus."
+        Assert-TestTrue $feishuGit.related "Feishu event did not match the Git-only project token."
+        Assert-TestTrue $feishuCodex.related "Feishu event did not match the Codex-only project token."
+        Assert-TestFalse $unrelated.related "An unrelated event was marked related."
     }
 
     Invoke-TestCase "eventKey 冲突保留事件并进入人工确认" {
@@ -2493,6 +2627,70 @@ try {
         }
         foreach ($manualMarker in $manualMarkers) {
             Assert-TestNotContains $content $manualMarker "A legacy Manual Notes path boundary leaked into Markdown."
+        }
+    }
+
+    Invoke-TestCase "上标 DOS 设备名在 generator 与 collector 中零文件系统探测" {
+        $generatorSource = Get-Content -LiteralPath $generatorPath -Raw -Encoding UTF8
+        Assert-TestContains $generatorSource '$configRead = Read-FeishuLocalConfig $ConfigPath' "Generator no longer uses the shared ConfigPath gate."
+
+        $reservedNames = @('COM¹', 'COM²', 'COM³', 'LPT¹', 'LPT²', 'LPT³')
+        $pathCases = New-Object System.Collections.Generic.List[object]
+        foreach ($reservedName in $reservedNames) {
+            [void]$pathCases.Add([pscustomobject]@{
+                configPath = "C:\$reservedName\config.json"
+                recordsDirectory = "C:\$reservedName\records"
+            })
+            [void]$pathCases.Add([pscustomobject]@{
+                configPath = "C:\fixture\$($reservedName.ToLowerInvariant()).txt\nested\config.json"
+                recordsDirectory = "C:\fixture\nested\$($reservedName.ToLowerInvariant()).log\records"
+            })
+        }
+
+        foreach ($pathCase in $pathCases) {
+            Assert-TestFalse (Test-FeishuLocalDriveAbsolutePathShape $pathCase.configPath) "A superscript DOS device ConfigPath passed the pure string gate."
+            Assert-TestFalse (Test-FeishuLocalDriveAbsolutePathShape $pathCase.recordsDirectory) "A superscript DOS device recordsDirectory passed the pure string gate."
+
+            $configProbe = [pscustomobject]@{ drive = 0; test = 0; item = 0; resolve = 0; open = 0; read = 0 }
+            $configRead = & {
+                function Get-FeishuLocalDriveType { param([string]$DriveRoot); $configProbe.drive++; throw "DriveType must not be queried." }
+                function Test-Path { param($LiteralPath, $PathType, $ErrorAction); $configProbe.test++; throw "Test-Path must not be called." }
+                function Get-Item { param($LiteralPath, $Force, $ErrorAction); $configProbe.item++; throw "Get-Item must not be called." }
+                function Resolve-Path { param($LiteralPath, $ErrorAction); $configProbe.resolve++; throw "Resolve-Path must not be called." }
+                function Open-FeishuLocalConfigReadStream { param([string]$ConfigPath); $configProbe.open++; throw "Config open must not be called." }
+                function Read-FeishuStrictJsonFromStream { param([System.IO.Stream]$Stream); $configProbe.read++; throw "Config read must not be called." }
+                Read-FeishuLocalConfig $pathCase.configPath
+            }
+            Assert-TestFalse $configRead.valid "A superscript DOS device ConfigPath was accepted by the generator's shared reader."
+            Assert-TestEqual 0 ($configProbe.drive + $configProbe.test + $configProbe.item + $configProbe.resolve + $configProbe.open + $configProbe.read) "A superscript DOS device ConfigPath reached generator filesystem probing."
+
+            $config = [pscustomobject]@{
+                timezone = 'Asia/Shanghai'
+                gitRepositories = @()
+                feishuCommunication = [pscustomobject]@{
+                    enabled = $true
+                    recordsDirectory = $pathCase.recordsDirectory
+                }
+            }
+            $collectorProbe = [pscustomobject]@{ drive = 0; test = 0; item = 0; resolve = 0; open = 0; read = 0; parse = 0 }
+            $collectorOutcome = & {
+                function Get-FeishuLocalDriveType { param([string]$DriveRoot); $collectorProbe.drive++; throw "DriveType must not be queried." }
+                function Test-Path { param($LiteralPath, $PathType, $ErrorAction); $collectorProbe.test++; throw "Test-Path must not be called." }
+                function Get-Item { param($LiteralPath, $Force, $ErrorAction); $collectorProbe.item++; throw "Get-Item must not be called." }
+                function Resolve-Path { param($LiteralPath, $ErrorAction); $collectorProbe.resolve++; throw "Resolve-Path must not be called." }
+                function Open-FeishuCommunicationReadStream { param([string]$RecordPath); $collectorProbe.open++; throw "Record open must not be called." }
+                function Read-FeishuCommunicationBytesFromStream { param([System.IO.Stream]$Stream); $collectorProbe.read++; throw "Record read must not be called." }
+                function ConvertFrom-FeishuUtf8Bytes { param([byte[]]$Bytes); $collectorProbe.parse++; throw "Record parse must not be called." }
+                $settings = Get-FeishuCommunicationSettings $config $repositoryRoot
+                $status = New-SourceStatus
+                $events = @(Get-FeishuCommunicationEvents $config $fixtureDate $repositoryRoot $status)
+                return [pscustomobject]@{ settings = $settings; status = $status; events = $events }
+            }
+            Assert-TestEqual 'misconfigured' $collectorOutcome.settings.status "Settings accepted a superscript DOS device recordsDirectory."
+            Assert-TestEqual 'misconfigured' $collectorOutcome.status.feishuCommunicationStatus "Collector did not fail closed for a superscript DOS device recordsDirectory."
+            Assert-TestEqual 0 $collectorOutcome.status.feishuCommunicationRecordsRead "Collector read a superscript DOS device recordsDirectory."
+            Assert-TestEqual 0 @($collectorOutcome.events).Count "Collector created an event from a superscript DOS device recordsDirectory."
+            Assert-TestEqual 0 ($collectorProbe.drive + $collectorProbe.test + $collectorProbe.item + $collectorProbe.resolve + $collectorProbe.open + $collectorProbe.read + $collectorProbe.parse) "A superscript DOS device recordsDirectory reached collector filesystem probing."
         }
     }
 

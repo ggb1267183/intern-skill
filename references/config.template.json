@@ -44,7 +44,7 @@
     "sessionsDirectory": "%USERPROFILE%\\.codex\\sessions",
     "includeRecentDays": 1,
     "parseSessionContent": true,
-    "maxSessions": 20,
+    "maxSessions": 0,
     "maxSessionLines": 1200,
     "maxTitleChars": 50,
     "maxDetailsChars": 200
@@ -59,6 +59,78 @@
   "feishuCommunication": {
     "enabled": false,
     "recordsDirectory": ""
+  },
+  "feishuReadOnlyCollection": {
+    "enabled": false,
+    "schedule": {
+      "enabled": false,
+      "localTime": "18:00",
+      "timezone": "Asia/Shanghai",
+      "dateMode": "same_day"
+    },
+    "identityMode": "user",
+    "identityBinding": {
+      "expectedAppId": "",
+      "requiredScopes": [
+        "im:chat:read",
+        "im:message.group_msg:get_as_user",
+        "im:message.p2p_msg:get_as_user",
+        "im:message:readonly",
+        "offline_access"
+      ]
+    },
+    "directChats": [],
+    "groupScope": "none",
+    "groupCoverageMode": "event_subscription_topic_index",
+    "groupScopeAcknowledged": false,
+    "messageHistoryAsserted": false,
+    "messageHistoryAssertionReference": "",
+    "excludedChatIds": [],
+    "sensitiveAliases": [],
+    "credentialProvider": "windows_dpapi_file",
+    "credentialReference": "",
+    "hmacCredentialReference": "",
+    "modelProcessing": {
+      "enabled": false,
+      "provider": "deepseek_chat_completions",
+      "model": "",
+      "credentialReference": "",
+      "dataPolicyMode": "",
+      "dataPolicyAccepted": false,
+      "groupScopeAcknowledged": false,
+      "dataPolicyAssertionReference": ""
+    },
+    "stateDirectory": "",
+    "limits": {
+      "maxPages": 200,
+      "maxMessages": 5000,
+      "maxBatchBytes": 32768,
+      "maxModelTokens": 2048,
+      "maxModelBatches": 100,
+      "maxRetries": 3,
+      "maxRuntimeSeconds": 1800
+    }
+  },
+  "feishuEventReceiver": {
+    "enabled": false,
+    "transport": "official_node_sdk_long_connection",
+    "sdkPackage": "@larksuiteoapi/node-sdk",
+    "sdkVersion": "1.70.0",
+    "events": [
+      "im.message.recalled_v1",
+      "im.message.receive_v1"
+    ],
+    "requiredApplicationScopes": [
+      "im:message.group_msg",
+      "im:message:readonly"
+    ],
+    "queueCapacity": 256,
+    "coverageMode": "continuous_from_ready_no_backfill",
+    "editCoverage": "daily_poll_reconciliation",
+    "botCapabilityAcknowledged": false,
+    "longConnectionSelected": false,
+    "eventsPublished": false,
+    "adminApprovalAcknowledged": false
   },
   "github": {
     "enabled": false,

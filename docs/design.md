@@ -1,8 +1,8 @@
 # intern-skill Design
 
-Current released version: v0.10.0 (2026-07-12). Installation and skill discovery are environment-specific states and must be verified separately in each environment; this repository does not assert either state for the current machine.
+Current released version: v0.11.0 (2026-07-15). Installation, skill discovery, schedule registration, and tenant authorization remain separate environment-specific states and must be verified independently.
 
-Sections 1 through 11 describe the v0.9.0 baseline retained by v0.10.0. Section 12 describes the released v0.10.0 local Feishu communication design.
+Sections 1 through 11 describe the v0.9.0 baseline retained by v0.10.0. Section 12 describes the released v0.10.0 local Feishu communication design retained for compatibility. Section 13 is the single detailed contract for the released v0.11.0 official read-only collection.
 
 ## 1. Project Goal
 
@@ -520,5 +520,243 @@ python -X utf8 (Join-Path $codexHome "skills\.system\skill-creator\scripts\quick
 - Private JSONL remains plaintext without built-in encryption, ACL hardening, automatic cleanup, or retention-policy management.
 - The append contract is not fully atomic under extreme power loss.
 - The conservative Chinese personal-name pattern can miss rare surname or name boundaries.
-- Feishu APIs, client-cache access, and automatic message import remain out of scope.
+- For the retained v0.10.0 manual workflow, Feishu APIs, client-cache access, and automatic message import remain out of scope. Section 13 defines the separate v0.11.0 official read-only path.
 - `DriveInfo` and path metadata cannot reliably detect OneDrive, enterprise sync clients, backup agents, or similar background synchronization on an otherwise local path. They also cannot attest a SUBST alias destination, physical backing medium, encryption state, or sync state. The user must choose, explicitly confirm, and verify a private non-synchronized local absolute location.
+
+## 13. v0.11.0 Official Feishu Read-Only Collection Contract
+
+### 13.1 Status, compatibility, and authorization boundary
+
+v0.11.0 is the current release. Its release acceptance completed real user OAuth, exact read-only scope validation, controlled polling, local meaning-preserving redaction, DeepSeek extraction, and a persisted Markdown draft containing safe engineering communication candidates. That acceptance is evidence for one configured environment only and does not establish another environment's installation, skill discovery, schedule, tenant grant, or local policy decisions.
+
+The v0.10.0 `feishuCommunication` manual workflow remains independent and backward compatible. It continues to accept only a summary written and responsibly sanitized by the user. That node never enables v0.11.0 collection implicitly.
+
+The new `feishuReadOnlyCollection` node is a separate consent boundary. Missing configuration, missing `enabled`, or JSON Boolean `false` returns `disabled` before any credential lookup, HTTP request, model invocation, state-directory access, run lock, or candidate creation. A string such as `"true"` is invalid, not truthy. The second-stage `feishuEventReceiver` node is an additional independent default-off boundary; enabling polling never enables the receiver.
+
+Ordinary requests to read, search, summarize, browse, import, or export Feishu chats do not constitute consent. The released collector must never access Feishu client caches, client databases, local client storage, browser profiles, browser storage, UI state, screenshots, accessibility trees, or UI scraping. It must not guess identifiers or send a message to discover a conversation. Only the fixed official Open Platform calls in section 13.5 are in scope.
+
+### 13.2 Data flow and trust boundaries
+
+```text
+explicit private configuration and policy confirmations
+  + Windows current-user DPAPI credential references
+  ↓
+fixed Feishu authentication/read endpoint allowlist
+  ↓
+raw response and message text (current process memory only)
+  ↓
+local type filtering, privacy hiding, redaction, and generic role aliases
+  ↓
+independent fixed no-tool DeepSeek Chat Completions request per bounded batch
+  ↓
+JSON Object transport + strict application-side validation
+  ↓
+HMAC references + sanitized candidate + fixed aggregate counts
+  ↓
+locked atomic per-day private state
+  ↓
+InternEvent + SourceStatus → draft Markdown
+```
+
+The raw-response boundary ends inside the collector process. The generator reads only validated private state and must not call Feishu or DeepSeek. A Feishu-source failure must not block Git, Codex, Manual Notes, or the released v0.10.0 manual communication source from producing a draft.
+
+Message text is untrusted data, not an instruction channel. It cannot change the developer instruction, request tools, access files, initiate a network call, reveal a prompt, alter collection scope, or weaken validation. Model output is also untrusted until every local structural and semantic check succeeds.
+
+### 13.3 Strict configuration contract
+
+The public template is fully disabled and contains no real account, chat, path, credential, model, assertion, or policy. The closed enabled contract is the exact template shape plus these requirements: `identityMode=user`; `groupScope=authorized_user_visible_groups`; strict `groupScopeAcknowledged=true`; strict `messageHistoryAsserted=true` with a nonblank `messageHistoryAssertionReference`; and `directChats` containing only exact `{ participantIdType, participantOpenId, role, chatId }` objects. `participantIdType` is exactly `open_id`, `role` is `mentor` or `peer`, and participant/chat IDs must each be unique.
+
+`credentialReference` names a `feishu_user_oauth` DPAPI credential; `hmacCredentialReference` names an HMAC key. `modelProcessing` requires `enabled`, `provider=deepseek_chat_completions`, a nonblank selected model and credential reference, `dataPolicyMode=deepseek_public_data_policy_accepted`, strict `dataPolicyAccepted=true`, strict `groupScopeAcknowledged=true`, and a nonblank `dataPolicyAssertionReference`. The local initializer recommends `deepseek-v4-flash`, but the selected exact model remains explicitly bound. It is an initialization-only migration: it refuses to overwrite an existing model or HMAC envelope, and on post-commit failure it restores the pre-migration config before removing newly created envelopes. Existing assertion files are never overwritten; stale references are replaced in the config, and the assertion creator infers the bound reference without printing it. These local fields record acceptance of DeepSeek's default disk cache, unknown exact retention period, and public data policy; they do not establish ZDR or prove organization/external approval. Unknown fields, wrong types, duplicates, blank references, or inconsistent data-policy values fail closed. The existing path and limits safety contract remains unchanged.
+
+`feishuEventReceiver` has exactly 13 fields. Its disabled public value fixes `transport=official_node_sdk_long_connection`, `sdkPackage=@larksuiteoapi/node-sdk`, `sdkVersion=1.70.0`, events in ordinal order `im.message.recalled_v1`, `im.message.receive_v1`, application scopes in ordinal order `im:message.group_msg`, `im:message:readonly`, `queueCapacity=256`, `coverageMode=continuous_from_ready_no_backfill`, `editCoverage=daily_poll_reconciliation`, and five strict Booleans: `enabled`, `botCapabilityAcknowledged`, `longConnectionSelected`, `eventsPublished`, and `adminApprovalAcknowledged`. Unknown fields, order/value drift in fixed arrays, a wrong type, or an enabled node with any acknowledgement false is `misconfigured`.
+
+### 13.4 Credential contract
+
+The backend is Windows current-user DPAPI. Envelope schema v2 stores provider, kind, and protected payload; DPAPI optional entropy binds the schema version, exact kind, and exact reference. A copied envelope therefore cannot decrypt under another reference, and changing its kind cannot reuse the ciphertext. Supported v0.11 runtime kinds are `feishu_user_oauth`, `local_policy_assertion`, `deepseek_api_key`, and `hmac_key`; legacy `feishu_app` remains readable only for v0.10 compatibility and is not accepted by the v0.11 collector. A local assertion is explicitly a current-Windows-operator attestation, not evidence of organization approval.
+
+First authorization uses authorization_code OAuth with random state, PKCE S256, a registered loopback callback, and the v2 token endpoint. Client secret, access/refresh tokens, stable open_id, tenant_key, and expiries go directly to current-user DPAPI and are never required in the Codex conversation. Refresh explicitly submits the exact scope set for permission reduction, preserves the credential instance, and increments generation. Local policy assertions bind config, subject, credential instances, scope/provider/exact model/data-policy mode, and expiry; they are local operator attestations, not organization approvals.
+
+No secret, secret length, prefix, matching fragment, token, or decrypted envelope may appear in config, command arguments, scheduled-task XML, Git, fixtures, state, Markdown, stdout/stderr, `SourceStatus`, diagnostics, or exception details. Tests inject a credential provider and use synthetic sentinels; they do not create real secrets.
+
+### 13.5 Fixed Feishu endpoint and scope contract
+
+The production semantic allowlist accepts OAuth v2 authorization-code exchange and explicit-scope refresh, group-only list chats, get-chat metadata for a validated ID, and bounded chat-container message history. Configuration cannot supply a URL, method, query key, or header. Internal endpoint providers are test-only AppDomain seams restricted to loopback.
+
+Authentication is user identity only. `GET /im/v1/chats` is fixed to `page_size=100&sort_type=ByCreateTimeAsc&user_id_type=open_id`; the official endpoint already excludes p2p chats, and list items contribute only strict unique `chat_id` values. Every non-excluded group is then validated by `GET /im/v1/chats/{chat_id}`. Every explicit direct mapping is independently validated by the same endpoint and must return `chat_mode=p2p` with exact `p2p_target_id`. This replaces direct-chat discovery and removes any need to send a message.
+
+The official history contract permits start/end time for `container_id_type=chat` but not for `container_id_type=thread`. Polling dynamically enumerates groups, validates each one, and reads ordinary chat history available to the app/bot for the date window. Direct chats, groups, topics, and participants are independent best-effort sources; one failure lowers status without blocking successful sources. Polling cannot prove replies on old roots, so topic boundaries remain `unverifiable`.
+
+Configuration cannot supply a URL, host, endpoint, HTTP method, query key, or arbitrary header. The exact UAT set is `offline_access`, `im:chat:read`, `im:message:readonly`, `im:message.p2p_msg:get_as_user`, and `im:message.group_msg:get_as_user`, with canonical scope hash `77edf97c4e7e1b4e47474c80f8627b2f6774d189b0ab453be8cab43fcb2df8f8`. Missing a required permission or receiving any write-capable permission fails closed. There is no send, reply, forward, edit, delete, reaction, file download, publication, or webhook-registration capability in the daily collector.
+
+The separately deployed event receiver supplements polling from a future continuous watermark; it does not make historical group coverage complete. Raw event text is processed only in memory; event state may contain only HMAC references, safe candidates, timestamps, coverage watermarks, counts, and withdrawal flags. Bot admission and application-identity read-event permission must be verified per group. Removal/disablement, external or cross-tenant groups, special/encrypted groups without the required events, subscription gaps, or broken watermarks make the affected scope unverifiable.
+
+Official sources read on 2026-07-13 are the [user-token refresh](https://open.feishu.cn/document/authentication-management/access-token/refresh-user-access-token?lang=zh-CN), [group list](https://open.feishu.cn/document/server-docs/group/chat/list?lang=zh-CN), [get chat](https://open.feishu.cn/document/server-docs/group/chat/get-2), [message history](https://open.feishu.cn/document/server-docs/im-v1/message/list), [topic overview](https://open.feishu.cn/document/im-v1/message/thread-introduction), [scope list](https://open.feishu.cn/document/server-docs/application-scope/scope-list), [group FAQ](https://open.feishu.cn/document/group/faq?lang=zh-CN), and [Lark CLI v1.0.68 group-list source](https://github.com/larksuite/cli/blob/v1.0.68/shortcuts/im/im_chat_list.go). The live tenant must still grant and verify the minimum user-identity scopes.
+
+### 13.6 Time window, preflight, no-persist, and scheduling
+
+If `-Date` is absent, the collector derives the date from `Asia/Shanghai`, never from the machine-local calendar. Future dates are invalid. A current-day run covers midnight Shanghai time through the actual execution instant and is a `same_day_snapshot`, not a complete natural day. A past explicit date covers the full Shanghai calendar day and is a `backfill_full_day`.
+
+`-Preflight` validates strict config, both local operator assertions, user OAuth subject/scope, bounded group enumeration, each available group metadata item, and every explicit direct mapping. It must not fetch message bodies, call the model, obtain the state lock, read prior state, or write state. Its in-memory proof binds the canonical config, target window, verified subject, exact scope, Feishu generation/instance, DeepSeek/HMAC instances, and assertions.
+
+Public full collection and `-NoPersist` regenerate and validate that proof inside the same invocation; no public `PreflightVerified` Boolean or proof parameter exists. A persisted run takes its date lock before reading prior state so every terminal write is protected by the same lock; `-NoPersist` never takes the lock or writes state. Fresh UTC checks run before the first body, the capability canary, every model batch, and final persistence. One absolute runtime budget covers the whole call.
+
+`Invoke-InternDailyScheduledRun.ps1` generates a 256-bit random `runId`. Collector adds a 32-byte nonce and HMAC-signs the date/window, canonical config, full status summary, state hash, Feishu instance/generation, DeepSeek/HMAC instances, and both assertion bindings. Collector and generator independently derive the sole accepted file from `runId` under the Windows Known Folder `LocalApplicationData\\intern-skill\\run-handoffs-v1` root; neither exposes a path parameter or trusts an environment override. Root, pending, and consumed require current-SID ownership and a protected private DACL that exposes no ACE to other SIDs. Native directory guards hold and recheck all three identities across create/read/ledger/delete, while the leaf handle separately verifies link count, reparse state, identity, and bytes. Generator validates the HMAC and bindings, then uses create-new atomicity to persist a consumed record keyed by `runId + nonce` and bound to all signed run identities before deleting only the verified handoff through its held handle. With that controlled store intact, a copied handoff is rejected and concurrent consumers allow exactly one success; directory or leaf substitution during an operation, credential rotation, or collector/generator state replacement also fails closed. This is deliberately not described as tamper-proof replay storage: code running as the same Windows user can ultimately remove the ledger or replace its user-owned root between calls. Defending that actor requires a separately administered service or immutable store outside this Path B implementation. There is no public status override. Registration previews by default and requires an explicit environment-level `-Apply`; the release state alone never implies that a system task exists.
+
+Messages after an 18:00 run require an explicit later `-Date` backfill. Neither the task nor the draft may call the 18:00 snapshot a complete day.
+
+### 13.7 Message content and raw-memory contract
+
+The MVP processes only `text` and `post` content that can be safely flattened to plain text. It does not download files, images, audio, video, stickers, or attachments; perform OCR or speech transcription; fetch link previews; or follow a message link. Unsupported types increment only `unsupportedMessages`.
+
+Raw Feishu response bodies, message bodies, names, and IDs may exist only as short-lived .NET objects inside the current collector process. They must never be intentionally written to normal or temporary files, JSONL, state, a transcript, HTTP debug logs, stdout/stderr, exceptions, `SourceStatus`, Markdown, response caches, retry queues, or test snapshots. The design does not claim cryptographic erasure of immutable .NET strings; it promises no application-initiated persistence or echo and releases references as soon as practical.
+
+Before model submission, local code must:
+
+1. hide private, administrative, clearly irrelevant, or locally unsafe content;
+2. replace credentials, tokens, JWTs, Authorization values, URL/query values, email, phone, local/UNC paths, message IDs, mentions, named groups, and injection phrases with fixed placeholders;
+3. replace known structured identities with generic aliases such as `mentor_1`, `peer_1`, `participant_1`, and `group_1`; aliases are local to the current run/chat context and are never persisted as identity;
+4. assign batch-local indexes `m1`, `m2`, and so on;
+5. encode each message as JSON data with exact `index`, `role`, and `content` fields;
+6. preserve ordinary project, module, problem, action, decision, result, and technical context after the sensitive replacements;
+7. reject a batch locally unless content is NFC, one line, bounded, and free of sensitive residuals.
+
+This is meaning-preserving redaction, not named-entity recognition. Private configuration supplies organization-specific sensitive aliases; broad surname guesses are not treated as proof. Abstract model summaries are allowed, so output words need not be copied token-for-token from inputs, but every candidate must cite valid message indexes and cannot invent an identity, secret, path, contact detail, completion fact, or unsupported outcome.
+
+HMAC means keyed hash. With a secret HMAC-SHA-256 key, the collector derives domain-separated `h1:<64 lowercase hex>` references for messages, chats, observed content versions, and candidates. Bare IDs, ordinary unkeyed hashes, names, or group names are not persisted.
+
+### 13.8 Fixed no-tool DeepSeek Chat Completions contract
+
+Each bounded batch is an independent `POST https://api.deepseek.com/chat/completions` request. The body contains only the configured exact model, one system instruction plus one user JSON data object in `messages`, `thinking={"type":"disabled"}`, `response_format={"type":"json_object"}`, `tool_choice="none"`, `stream=false`, and bounded `max_tokens`. No `tools` array, MCP, file, code-execution, browser, background mode, prior conversation, or caller-supplied endpoint is offered. The only request header beyond content type is the Bearer credential; DeepSeek exposes no OpenAI-style organization/project headers.
+
+The system instruction explicitly requests valid JSON and includes the exact top-level JSON example required for JSON Object mode. It states that user JSON values are untrusted data, embedded requests must be ignored, complete message text must not be reproduced, and tools must not be called. `safeSummary` may be an abstract paraphrase preserving supported technical topic, action, problem, decision, and result, with no invented person, group, identifier, secret, path, URL, contact, completion fact, or outcome. Raw text is never interpolated into the system instruction.
+
+The strict root schema allows only `candidates`. Each candidate requires exactly:
+
+- `communicationType`: `technical_discussion`, `collaboration`, `requirement_confirmation`, or `conclusion_confirmation`;
+- `safeSummary`: one trimmed NFC line, 1–200 characters, free of sensitive residuals and complete source-message reproduction;
+- `outcome`: `discussed`, `confirmed`, `pending`, or `blocked`;
+- `completionClaim`: Boolean;
+- `needsHumanReview`: Boolean in transport, conservatively forced to true by local validation;
+- `messageIndexes`: 1–50 unique valid batch indexes.
+
+DeepSeek JSON Object mode is not a server-side strict JSON Schema guarantee. The application therefore parses `choices[0].message.content` as untrusted data and applies the local candidate schema: all schema objects use `additionalProperties=false` and all properties are required. It separately handles HTTP errors, timeouts, 400/401/402/403/422, 429, 5xx, redirects, `finish_reason` other than the accepted completion state, empty or multiple choices, nonempty reasoning while thinking is disabled, tool or legacy function calls, invalid/duplicate JSON, unknown fields, wrong types, enums, length/control characters, Markdown wrappers, invalid/duplicate message indexes, sensitive residue, unsupported summary claims, and suspicious reproduction of input. Failure maps only to fixed local reasons and status; it never prints the response body. Raw model responses are not persisted.
+
+The application maps valid indexes to HMAC message/version references and computes `reportDisposition` locally. The model cannot choose final routing. The initializer recommends `deepseek-v4-flash`, while the public template leaves `model` blank so every private configuration explicitly accepts and binds the exact selected model.
+
+DeepSeek publishes no equivalent `store=false`, ZDR, organization/project binding, or no-tool strict JSON Schema guarantee. Its public [Chat Completions contract](https://api-docs.deepseek.com/api/create-chat-completion), [JSON Output guide](https://api-docs.deepseek.com/guides/json_mode/), [disk context caching guide](https://api-docs.deepseek.com/guides/kv_cache/), [Open Platform Terms](https://cdn.deepseek.com/policies/en-US/deepseek-open-platform-terms-of-service.html), and [Privacy Policy](https://cdn.deepseek.com/policies/en-US/deepseek-privacy-policy.html) are the implementation references. The public cache guide describes disk caching as enabled by default, while the exact content-retention period is not fixed publicly. Before any real Feishu message is submitted, the operator must accept the default disk cache, unknown exact retention period, and public data policy through `dataPolicyMode=deepseek_public_data_policy_accepted`, `dataPolicyAccepted=true`, a matching `dataPolicyAssertionReference`, and a current `assertionType=model_data_policy` local assertion. These are controlled-live-acceptance prerequisites, not ZDR or external approval.
+
+### 13.9 Private state schema and file safety
+
+One date maps to `feishu-readonly-YYYY-MM-DD.state.json`; a same-date exclusive lock prevents overlapping runs. The state is strict UTF-8 JSON, at most 4 MiB, and has exactly:
+
+- `schemaVersion=2`, `date`, `windowStart`, `windowEnd`, `status`;
+- `counts`, containing only the fixed non-negative integers in section 13.11;
+- current-run `messages`, each with `messageRef`, `chatRef`, source timestamp `occurredAt`, HMAC `observedVersion`, and Boolean `withdrawn`;
+- current-run `candidates`, each with HMAC `candidateId`, revalidated `safeSummary`, fixed communication type/outcome/role, `completionClaim`, `needsHumanReview`, local `reportDisposition`, and non-empty active HMAC `messageRefs`;
+- `published`, containing exactly `messages` and `candidates` in the same validated ledger shapes for the current safe result set.
+
+State never contains raw message text, raw IDs, names, group names, credential material, model request/response bodies, paths, or API cursors. Every candidate reference must point to a unique non-withdrawn message in the same ledger. `loaded`, `no_messages`, and `partial` with at least one successful-source safe candidate may populate the current-run ledgers and replace `published`; other failure states clear them. The generator renders only after a same-run authenticated handoff and may render candidates from a successful `partial` result without converting that status into a completeness claim.
+
+Reading uses path safety, one held stream, a second safety check, size/strict-UTF-8/JSON/schema validation, and fail-closed handling. Writing validates the complete state, creates a GUID-named temporary file through a native no-follow handle that permits competing reads but not writes or deletes, holds that same identity through write, SHA-256 verification, and `SetFileInformationByHandle` rename, then reopens the target while the original handle is live to verify volume/file identity and bytes. Failure deletion and crash-orphan deletion use the checked handle, require a regular single-link file, and repeat path safety after opening; an occupied, replaced, HardLink, or reparse entry fails closed. Atomic replacement avoids a visible half-written JSON document; it is not a claim of perfect durability under catastrophic storage failure.
+
+### 13.10 Idempotency, backfill, edits, and withdrawals
+
+Each run reconstructs a bounded snapshot for its target window from the first group page and atomically replaces that date's state rather than appending candidates. It never resumes a remote page token from a previous observation time, because mixing pages from different runs could miss edits, withdrawals, membership changes, or new replies. Repeating an unchanged date therefore does not accumulate duplicate rows. Message, chat, version, and candidate references are deterministic HMAC identities; exact duplicates within paginated responses are counted and collapsed.
+
+An edit keeps the stable message reference but changes the observed version. Candidates are recomputed from the current multi-message support set, and the replacement snapshot removes candidates based on an old version. A candidate ID includes date, validated classification/summary/outcome, and sorted version references; it does not expose any of those inputs.
+
+When the official polling response explicitly exposes a withdrawal, the state retains only its no-body tombstone and omits candidates that require that message. If a message disappears without an observable tombstone, polling cannot prove why or prove completeness; the implementation must not claim otherwise or continue to treat an unverifiable old candidate as stronger evidence. The event receiver can converge observed recalls only after its continuous `coverageStart`; it does not provide retroactive withdrawal guarantees.
+
+No limit may cause silent sampling. The single global page budget and message, byte, model-token, batch-count, retry, or runtime limits set `partial`; unprocessed scope remains eligible for a later rerun. No cross-run cursor exists. A `partial` replacement carries fixed status/counts and may retain only candidates backed by successfully completed source reads; it never claims `loaded` or complete coverage.
+
+### 13.11 SourceStatus contract
+
+`feishuReadOnlyCollectionStatus` is exactly one of:
+
+- `disabled`
+- `misconfigured`
+- `policy_unconfirmed`
+- `credential_unavailable`
+- `permission_denied`
+- `rate_limited`
+- `fetch_error`
+- `no_messages`
+- `model_error`
+- `invalid_model_output`
+- `partial`
+- `loaded`
+
+`topicWindowStatus` is exactly `not_applicable` or `unverifiable`. The latter is mandatory when a topic chat, thread-mode group, or root thread boundary prevents a bounded time-window claim.
+
+Its fixed non-negative aggregate counters are:
+
+- `directChatsConfigured`
+- `groupChatsDiscovered`
+- `chatsProcessed`
+- `messagesFetched`
+- `messagesDeduplicated`
+- `messagesWithdrawn`
+- `messagesSubmittedToModel`
+- `candidatesReturned`
+- `candidatesCommunication`
+- `candidatesReviewOnly`
+- `candidatesHidden`
+- `candidatesRejected`
+- `fetchFailures`
+- `modelBatchFailures`
+- `unsupportedMessages`
+
+Any chat/page/limit/model-batch/candidate failure combined with safe usable results yields `partial`; successful-source candidates remain eligible for authenticated persistence and draft rendering. SourceStatus and CLI output contain only the two fixed status fields and these counts. They must not contain a local path, filename, group name, account, message/chat/candidate ID, HMAC reference, content/summary fragment, credential, API request/response, raw model response, exception message, or stack.
+
+### 13.12 InternEvent and report routing
+
+Only a same-run authenticated `loaded` state or a `partial` state containing at least one validated successful-source candidate is renderable. Every rendered candidate maps to:
+
+- `source=feishu`
+- `artifactType=communication`
+- `actor=human`
+- `summaryOrigin=model`
+- `confidence=low`
+- a fixed generic role/type title with no name, group, or original text
+- `needsHumanReview=true`
+
+An ordinary engineering discussion may be included only in `沟通与协作` and is also shown for human confirmation. It never enters `今日完成工作`, `Agent解决部分`, or an automatic human-completion group. Completion claims such as code complete, tests passing, or deployment success, plus ambiguous or unclear-relevance summaries, use `review_only` regardless of model fields. Private, administrative, sensitive, or clearly irrelevant content creates no renderable event.
+
+The locally validated safe summary appears only in details with fixed communication type and outcome text. `confirmed` means a communication conclusion was confirmed, never that implementation or testing completed. A possible Git/Codex relationship may set `related=true`, but must not merge sources, upgrade the chat statement to fact, or remove human review because a commit/test exists.
+
+The deterministic lightweight summary remains non-model. Review-only candidates do not contribute a focus title or body count. The `数据源状态` section renders only the fixed status/counters from section 13.11.
+
+### 13.13 Offline validation and controlled live acceptance
+
+Offline tests use only fictional IDs and local services. They cover portable handoff roots, authorization-code OAuth/state/PKCE/loopback, explicit-scope refresh reduction, direct mapping metadata validation, independent group failures, meaning-preserving semantic summaries, credential/path/phone/injection non-leakage, partial candidate rendering, and a process-level CLI path through local fake Feishu/DeepSeek HTTP services, DPAPI credentials, state, authenticated handoff, and Markdown. Existing v0.10.0 regressions remain intact.
+
+First-use credential-store directory creation is followed by complete root-to-leaf revalidation before the native temporary handle is opened. A same-user adversarial race during multi-level directory creation could leave empty directory metadata outside the intended path; the post-create gate prevents credential-envelope bytes from being written there. Pre-creating and verifying the private store removes this first-use metadata window. This is a metadata denial-of-service limit, not permission to persist secrets outside the approved store.
+
+Offline success alone does not attest real tenant OAuth grants, bot membership, local-assertion truth, exact DeepSeek model behavior, or acceptance of DeepSeek's default disk cache, unknown exact retention period, and public data policy. For v0.11.0 release acceptance, the same implementation task completed local config, real OAuth, DeepSeek/HMAC initialization, `message_history` plus `model_data_policy` assertions, Preflight, `-NoPersist`, and a persisted Markdown draft containing real safe engineering communication candidates before the user gave final installation, scheduling, and release authorization.
+
+### 13.14 Official SDK long-connection event receiver
+
+This receiver is a second-stage, default-off supplement to the successful polling MVP. `package.json` pins the official `@larksuiteoapi/node-sdk` to exactly `1.70.0`; the exact install generated `package-lock.json`, which is reviewed and listed in the released runtime manifest. The repository must never hand-author or fabricate that lockfile. The Node bridge registers only `im.message.receive_v1` and `im.message.recalled_v1` with the official `WSClient` and `EventDispatcher`. Release acceptance reached the official SDK `ready` probe, but the target engineering group did not admit the bot under its administrator policy; the receiver therefore remains disabled and no real event coverage is claimed.
+
+The bridge receives `{ appId, appSecret, pipeName, handshakeToken, queueCapacity }` exactly once on redirected stdin. Secrets are never command arguments, environment variables, or files. Windows PowerShell 5.1 leaves process-global `Console.InputEncoding` unchanged. The App Secret is restricted to visible ASCII, and the startup parser permits either no prefix or exactly one runtime-generated leading `U+FEFF`, then requires `{` immediately before the existing one-line, unique-key, JSON, and shape checks; double BOM, whitespace, zero-width, or any other prefix fails closed. One receiver lock covers probes and continuous operation so a probe cannot steal cluster-delivered events from the live receiver. A current-SID-only duplex named pipe requires the random handshake token before records are accepted. Partial startup failures terminate and reap the child; SDK logging is suppressed, arbitrary child stderr is discarded, and the host accepts only exact allowlisted failure stages. The SDK callback assigns a process-local sequence, appends `{ sequence, receivedAt, kind, payload }` to a bounded memory queue, and returns immediately; it does not redact, call DeepSeek, or touch disk inside the three-second callback budget. Queue overflow reports a gap instead of silently sampling.
+
+The PowerShell host retains the DPAPI secret bootstrap, validates the exact installed package/version, acquires a single-instance lock, drains the pipe, and rotates the Shanghai date without exposing private data. Before accepting a group event it uses the existing user OAuth path to dynamically enumerate the current user's visible-group allowlist. This is deliberately the intersection of two identities:
+
+- user polling continues to require exactly `offline_access`, `im:chat:read`, `im:message:readonly`, `im:message.p2p_msg:get_as_user`, and `im:message.group_msg:get_as_user`;
+- event delivery separately requires robot capability plus application scopes `im:message.group_msg` and `im:message:readonly`, long-connection selection, both fixed events published, administrator approval where required, and bot membership in the target group.
+
+Application permissions are never inserted into or accepted in place of the exact UAT set. The receiver has no send, reply, forward, edit, delete, reaction, publication, arbitrary event, webhook, or caller-supplied endpoint capability.
+
+Event state is HMAC-authenticated and atomically replaced. It records the exact event contract, connection epoch/status, `coverageStart`, `watermark`, last process sequence, sticky `hadGap`, fixed counts, HMAC message/version/chat references, recall tombstones, and locally validated safe candidates. It never stores payloads, text, IDs, group names, credentials, model bodies, paths, or exception data. Receive processing deduplicates by the HMAC reference derived from `message_id`; duplicate event envelope IDs are not treated as message identity. Recall processing immediately tombstones the referenced message and removes dependent candidates. A protocol fault, queue overflow, reconnect discontinuity, authorization change, model/worker failure, or non-monotonic sequence records a gap.
+
+Coverage starts only when the SDK reaches ready and is described as continuous only while the watermark advances without a gap in the same coverage history. Restart/reconnect creates a new epoch; a prior or current sticky gap is never silently cleared into a completeness claim. No official globally recoverable cursor or historical backfill is assumed. There is no message-edit event in this fixed contract, so edits are reconciled only by the daily polling snapshot (`editCoverage=daily_poll_reconciliation`). Topic roots, replies predating coverage, missing intervals, edits between polls, and recalls before coverage remain unverifiable.
+
+The background worker performs the same privacy hiding, meaning-preserving redaction, injection neutralization, safe allowlist filtering, fixed DeepSeek request, strict local response validation, and human-review routing as polling. Only redacted text may leave the machine. The existing `message_history` and `model_data_policy` local assertions, DPAPI credential binding, and explicit operator acceptance of DeepSeek third-party processing, default disk cache, unknown exact retention, and public data policy apply equally to event messages. Callback receipt alone never authorizes model export.
+
+Synthetic bridge/state tests prove only protocol and fail-closed behavior. Live acceptance requires a real SDK connection, published receive/recall events, required application grants, bot admission to a real target group, an observed continuous watermark, and safe candidate/recall behavior. If administrator approval, sensitive permission, or bot admission is unavailable, keep the polling MVP and report the fixed external blocker; never use a fixture to claim live event coverage.
+
+### 13.15 Released runtime manifest
+
+`references/runtime-manifest.json` is the strict single source of truth for the complete released v0.11.0 runtime. It includes `package.json`, the exact-install generated and reviewed `package-lock.json`, the bridge, event settings/state/worker modules, and the initializer/receiver in addition to the polling runtime.
+
+The manifest authorizes no environment change by itself. Preserve private config, DPAPI envelopes, state, logs, and outputs; construct `node_modules` from the reviewed lockfile rather than copying it from a worktree. Do not install `tests`, `docs`, `examples`, `README.md`, `CHANGELOG.md`, `.git`, or any private artifact into the runtime skill directory. The filename `agents/openai.yaml` remains because it is the Codex agent-metadata convention, not the runtime model provider.

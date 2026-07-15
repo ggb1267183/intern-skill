@@ -1,0 +1,65 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "candidates"
+  ],
+  "properties": {
+    "candidates": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "communicationType",
+          "safeSummary",
+          "outcome",
+          "completionClaim",
+          "needsHumanReview",
+          "messageIndexes"
+        ],
+        "properties": {
+          "communicationType": {
+            "type": "string",
+            "enum": [
+              "technical_discussion",
+              "collaboration",
+              "requirement_confirmation",
+              "conclusion_confirmation"
+            ]
+          },
+          "safeSummary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "discussed",
+              "confirmed",
+              "pending",
+              "blocked"
+            ]
+          },
+          "completionClaim": {
+            "type": "boolean"
+          },
+          "needsHumanReview": {
+            "type": "boolean"
+          },
+          "messageIndexes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "pattern": "^m[1-9][0-9]*$"
+            }
+          }
+        }
+      }
+    }
+  }
+}

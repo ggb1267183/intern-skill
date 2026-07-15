@@ -1,0 +1,42 @@
+{
+  "schemaVersion": 1,
+  "targetVersion": "0.11.0",
+  "releaseStatus": "released",
+  "files": [
+    "SKILL.md",
+    "agents/openai.yaml",
+    "package-lock.json",
+    "package.json",
+    "references/config.template.json",
+    "references/feishu-communication-candidate.schema.json",
+    "references/feishu-read-only.md",
+    "references/runtime-manifest.json",
+    "scripts/Add-FeishuCommunication.ps1",
+    "scripts/Collect-FeishuDailyCommunication.ps1",
+    "scripts/DeepSeekCommunicationExtraction.Common.ps1",
+    "scripts/FeishuCommunication.Common.ps1",
+    "scripts/FeishuEventBridge.cjs",
+    "scripts/FeishuEventSettings.Common.ps1",
+    "scripts/FeishuEventState.Common.ps1",
+    "scripts/FeishuEventWorker.Common.ps1",
+    "scripts/FeishuOAuth.Common.ps1",
+    "scripts/FeishuReadOnly.Common.ps1",
+    "scripts/Initialize-FeishuDirectChats.ps1",
+    "scripts/Initialize-FeishuEventReceiver.ps1",
+    "scripts/Initialize-FeishuOAuth.ps1",
+    "scripts/Initialize-InternCredential.ps1",
+    "scripts/Initialize-InternDeepSeek.ps1",
+    "scripts/InternCredential.Common.ps1",
+    "scripts/Invoke-InternDailyScheduledRun.ps1",
+    "scripts/New-InternDailyDraft.ps1",
+    "scripts/New-InternLocalPolicyAssertion.ps1",
+    "scripts/Register-InternDailySchedule.ps1",
+    "scripts/Start-FeishuEventReceiver.ps1"
+  ],
+  "nodeDependencies": {
+    "package": "@larksuiteoapi/node-sdk",
+    "version": "1.70.0",
+    "lockfile": "package-lock.json",
+    "lockfileStatus": "generated_reviewed_and_verified_for_release"
+  }
+}

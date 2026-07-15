@@ -2,7 +2,9 @@
     [Parameter(Mandatory = $true)]
     [string]$ConfigPath,
 
-    [string]$Date = (Get-Date -Format "yyyy-MM-dd")
+    [string]$Date = (Get-Date -Format "yyyy-MM-dd"),
+
+    [string]$FeishuRunId = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,6 +20,34 @@ if (-not (Test-Path -LiteralPath $feishuCommunicationCommonPath -PathType Leaf))
     throw "Required communication helper is unavailable."
 }
 . $feishuCommunicationCommonPath
+$internCredentialCommonPath = Join-Path $PSScriptRoot "InternCredential.Common.ps1"
+if (-not (Test-Path -LiteralPath $internCredentialCommonPath -PathType Leaf)) {
+    throw "Required credential helper is unavailable."
+}
+. $internCredentialCommonPath
+$deepSeekCommunicationCommonPath = Join-Path $PSScriptRoot "DeepSeekCommunicationExtraction.Common.ps1"
+if (-not (Test-Path -LiteralPath $deepSeekCommunicationCommonPath -PathType Leaf)) {
+    throw "Required model-output validation helper is unavailable."
+}
+. $deepSeekCommunicationCommonPath
+$feishuReadOnlyCommonPath = Join-Path $PSScriptRoot "FeishuReadOnly.Common.ps1"
+if (-not (Test-Path -LiteralPath $feishuReadOnlyCommonPath -PathType Leaf)) {
+    throw "Required read-only collection helper is unavailable."
+}
+. $feishuReadOnlyCommonPath
+$feishuEventSettingsCommonPath = Join-Path $PSScriptRoot "FeishuEventSettings.Common.ps1"
+if (-not (Test-Path -LiteralPath $feishuEventSettingsCommonPath -PathType Leaf)) {
+    throw "Required Feishu event settings helper is unavailable."
+}
+. $feishuEventSettingsCommonPath
+$feishuEventStateCommonPath = Join-Path $PSScriptRoot "FeishuEventState.Common.ps1"
+if (-not (Test-Path -LiteralPath $feishuEventStateCommonPath -PathType Leaf)) {
+    throw "Required Feishu event state helper is unavailable."
+}
+. $feishuEventStateCommonPath
+if (-not [string]::IsNullOrWhiteSpace($FeishuRunId) -and $FeishuRunId -cnotmatch '^[0-9a-f]{64}$') {
+    throw "Feishu handoff is invalid."
+}
 
 function ConvertTo-AbsolutePath {
     param([string]$PathValue)
@@ -58,6 +88,37 @@ function New-SourceStatus {
         feishuCommunicationRecordsHidden = 0
         feishuCommunicationRecordsRejected = 0
         feishuCommunicationConflicts = 0
+        feishuReadOnlyCollectionStatus = "disabled"
+        topicWindowStatus = "not_applicable"
+        directChatsConfigured = 0
+        groupChatsDiscovered = 0
+        chatsProcessed = 0
+        messagesFetched = 0
+        messagesDeduplicated = 0
+        messagesWithdrawn = 0
+        messagesSubmittedToModel = 0
+        candidatesReturned = 0
+        candidatesCommunication = 0
+        candidatesReviewOnly = 0
+        candidatesHidden = 0
+        candidatesRejected = 0
+        fetchFailures = 0
+        modelBatchFailures = 0
+        unsupportedMessages = 0
+        feishuEventReceiverStatus = "disabled"
+        feishuEventCoverageMode = "not_configured"
+        feishuEventCoverageStatus = "not_available"
+        feishuEventCoverageStart = "not_available"
+        feishuEventWatermark = "not_available"
+        feishuEventHadGap = $false
+        feishuEventGapReason = "none"
+        feishuEventEditCoverage = "not_configured"
+        feishuEventMessagesActive = 0
+        feishuEventRecalls = 0
+        feishuEventRecallReconciliation = "not_available"
+        feishuEventCandidatesAccepted = 0
+        feishuEventCandidatesWithdrawn = 0
+        feishuEventCandidatesRejected = 0
         githubStatus = "disabled"
         eventsCollected = 0
         eventsAfterDedup = 0
@@ -831,7 +892,9 @@ function New-InternEvent {
         [int]$DuplicateCount = 1,
         [ValidateSet("standard", "communication", "review_only")]
         [string]$ReportDisposition = "standard",
-        [string]$EventFingerprint = ""
+        [string]$EventFingerprint = "",
+        [ValidateSet("source", "model")]
+        [string]$SummaryOrigin = "source"
     )
 
     if ([string]::IsNullOrWhiteSpace($Category)) {
@@ -871,6 +934,7 @@ function New-InternEvent {
         eventKey = $EventKey
         eventFingerprint = $EventFingerprint
         reportDisposition = $ReportDisposition
+        summaryOrigin = $SummaryOrigin
         duplicateCount = $DuplicateCount
     }
 }
@@ -1194,31 +1258,37 @@ function Get-GitStatusChangedFiles {
 function Set-RelatedEvents {
     param([object[]]$Events)
 
-    $gitCorpus = New-Object System.Collections.Generic.List[string]
+    $referenceCorpora = [ordered]@{
+        git = New-Object System.Collections.Generic.List[string]
+        codex = New-Object System.Collections.Generic.List[string]
+    }
     foreach ($event in @($Events)) {
-        if ($event.source -eq "git") {
-            [void]$gitCorpus.Add((Get-EventFilterText $event))
+        $sourceIdentity = ConvertTo-DedupIdentity ([string]$event.source)
+        if ($referenceCorpora.Contains($sourceIdentity)) {
+            [void]$referenceCorpora[$sourceIdentity].Add((Get-EventFilterText $event))
         }
     }
 
-    if ($gitCorpus.Count -eq 0) {
-        return @($Events)
-    }
-
-    $gitText = $gitCorpus -join "`n"
-    $gitTokens = @(Get-ProjectTokens $gitText @() 12)
-    if ($gitTokens.Count -eq 0) {
-        return @($Events)
+    $tokensBySource = @{}
+    foreach ($sourceIdentity in @($referenceCorpora.Keys)) {
+        $corpusText = $referenceCorpora[$sourceIdentity] -join "`n"
+        $tokensBySource[$sourceIdentity] = @(Get-ProjectTokens $corpusText @() 12)
     }
 
     foreach ($event in @($Events)) {
-        if ($event.source -eq "git") {
-            continue
-        }
+        $eventSourceIdentity = ConvertTo-DedupIdentity ([string]$event.source)
         $text = Get-EventFilterText $event
-        foreach ($token in $gitTokens) {
-            if ($text.IndexOf($token, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-                $event.related = $true
+        foreach ($referenceSourceIdentity in @($referenceCorpora.Keys)) {
+            if ($eventSourceIdentity -eq $referenceSourceIdentity) {
+                continue
+            }
+            foreach ($token in @($tokensBySource[$referenceSourceIdentity])) {
+                if ($text.IndexOf($token, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    $event.related = $true
+                    break
+                }
+            }
+            if ($event.related) {
                 break
             }
         }
@@ -1403,6 +1473,19 @@ function Get-GitEvents {
     return $result
 }
 
+function Get-CodexSessionFileIdentity {
+    param([System.IO.FileInfo]$File)
+
+    $sessionIdMatch = [regex]::Match(
+        $File.Name,
+        '(?i)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$'
+    )
+    if ($sessionIdMatch.Success) {
+        return "session-id:$($sessionIdMatch.Groups[1].Value.ToLowerInvariant())"
+    }
+    return [System.IO.Path]::GetFullPath($File.FullName)
+}
+
 function Get-CodexSessionEvents {
     param(
         [object]$CodexConfig,
@@ -1418,7 +1501,7 @@ function Get-CodexSessionEvents {
         $SessionsDirectory = $CodexConfig.sessionsDirectory
     }
     $parseSessionContent = Get-ConfigBool $CodexConfig "parseSessionContent" $true
-    $maxSessions = Get-ConfigInt $CodexConfig "maxSessions" 20
+    $maxSessions = Get-ConfigInt $CodexConfig "maxSessions" 0
     $maxSessionLines = Get-ConfigInt $CodexConfig "maxSessionLines" 1200
     $maxTitleChars = Get-ConfigInt $CodexConfig "maxTitleChars" 50
     $maxDetailsChars = Get-ConfigInt $CodexConfig "maxDetailsChars" 200
@@ -1426,7 +1509,26 @@ function Get-CodexSessionEvents {
     $dir = ConvertTo-AbsolutePath $SessionsDirectory
     $result = New-Object System.Collections.Generic.List[object]
 
-    if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
+    $scanDirectories = New-Object System.Collections.Generic.List[object]
+    if (Test-Path -LiteralPath $dir -PathType Container) {
+        [void]$scanDirectories.Add([pscustomobject]@{
+            path = $dir
+            evidencePrefix = ""
+        })
+    }
+
+    $sessionsLeaf = Split-Path -Leaf $dir
+    if ([string]::Equals($sessionsLeaf, "sessions", [System.StringComparison]::OrdinalIgnoreCase)) {
+        $archivedSessionsDirectory = Join-Path (Split-Path -Parent $dir) "archived_sessions"
+        if (Test-Path -LiteralPath $archivedSessionsDirectory -PathType Container) {
+            [void]$scanDirectories.Add([pscustomobject]@{
+                path = $archivedSessionsDirectory
+                evidencePrefix = "archived_sessions"
+            })
+        }
+    }
+
+    if ($scanDirectories.Count -eq 0) {
         if ($null -ne $SourceStatus) {
             $SourceStatus.codexSessionsScanned = 0
         }
@@ -1436,15 +1538,46 @@ function Get-CodexSessionEvents {
     $targetDate = $StartTime.ToString("yyyy-MM-dd")
     $datePathA = $StartTime.ToString("yyyy\\MM\\dd")
     $datePathB = $StartTime.ToString("yyyy/MM/dd")
-    $files = Get-ChildItem -LiteralPath $dir -Recurse -File -ErrorAction SilentlyContinue |
-        Where-Object {
-            ($_.LastWriteTime -ge $StartTime -and $_.LastWriteTime -lt $EndTime) -or
-            ($_.FullName.IndexOf($targetDate, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -or
-            ($_.FullName.IndexOf($datePathA, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -or
-            ($_.FullName.Replace("\", "/").IndexOf($datePathB, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
-        } |
-        Sort-Object LastWriteTime -Descending |
-        Select-Object -First $maxSessions
+    $fileCandidates = New-Object System.Collections.Generic.List[object]
+    foreach ($scanDirectory in @($scanDirectories.ToArray())) {
+        $scanRoot = [string]$scanDirectory.path
+        foreach ($candidate in @(Get-ChildItem -LiteralPath $scanRoot -Recurse -File -ErrorAction SilentlyContinue)) {
+            $matchesDate =
+                ($candidate.LastWriteTime -ge $StartTime -and $candidate.LastWriteTime -lt $EndTime) -or
+                ($candidate.FullName.IndexOf($targetDate, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+                ($candidate.FullName.IndexOf($datePathA, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -or
+                ($candidate.FullName.Replace("\", "/").IndexOf($datePathB, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
+            if (-not $matchesDate) {
+                continue
+            }
+
+            $relative = $candidate.FullName.Substring($scanRoot.Length).TrimStart("\", "/")
+            if (-not [string]::IsNullOrWhiteSpace([string]$scanDirectory.evidencePrefix)) {
+                $relative = Join-Path ([string]$scanDirectory.evidencePrefix) $relative
+            }
+            [void]$fileCandidates.Add([pscustomobject]@{
+                file = $candidate
+                evidence = $relative
+                identity = (Get-CodexSessionFileIdentity $candidate)
+            })
+        }
+    }
+
+    $seenSessionIdentities = @{}
+    $uniqueFiles = New-Object System.Collections.Generic.List[object]
+    foreach ($candidate in @($fileCandidates.ToArray() | Sort-Object -Property @{ Expression = { $_.file.LastWriteTime }; Descending = $true })) {
+        $identity = ConvertTo-DedupIdentity ([string]$candidate.identity)
+        if ($seenSessionIdentities.ContainsKey($identity)) {
+            continue
+        }
+        $seenSessionIdentities[$identity] = $true
+        [void]$uniqueFiles.Add($candidate)
+    }
+
+    $files = @($uniqueFiles.ToArray())
+    if ($maxSessions -gt 0) {
+        $files = @($files | Select-Object -First $maxSessions)
+    }
 
     if ($null -ne $SourceStatus) {
         $SourceStatus.codexSessionsScanned = @($files).Count
@@ -1454,8 +1587,9 @@ function Get-CodexSessionEvents {
         return $result
     }
 
-    foreach ($file in $files) {
-        $relative = $file.FullName.Substring($dir.Length).TrimStart("\", "/")
+    foreach ($fileEntry in $files) {
+        $file = $fileEntry.file
+        $relative = [string]$fileEntry.evidence
         if (-not $parseSessionContent) {
             if ($null -ne $SourceStatus) {
                 $SourceStatus.codexSessionsSkipped++
@@ -1583,7 +1717,7 @@ function Get-CodexSessionEvents {
         $artifactType = Get-ArtifactType "$title`n$details"
         $relevance = Get-EventRelevance "$title`n$details" $artifactType
         $needsReview = ($keywords.Count -eq 0 -or $tasks.Count -eq 0)
-        $agentEventKey = New-StableEventKey "codex" "session" @($file.FullName, $Date, "agent")
+        $agentEventKey = New-StableEventKey "codex" "session" @($fileEntry.identity, $Date, "agent")
         [void]$result.Add((New-InternEvent -Date $Date -Source "codex" -Category $category -Actor "agent" -Title $title -Details $details -Evidence $relative -Confidence "medium" -Include $false -NeedsHumanReview $needsReview -Relevance $relevance -ArtifactType $artifactType -EventKey $agentEventKey))
         if ($null -ne $SourceStatus) {
             $SourceStatus.codexSessionsIncluded++
@@ -1593,7 +1727,7 @@ function Get-CodexSessionEvents {
             $humanSummary = ConvertTo-SafeSingleLine ((@($humanActions.ToArray()) | Select-Object -First 2) -join "；") $maxDetailsChars
             $humanTitle = Get-ShortTitle "人工确认和判断：$title" $maxTitleChars
             $humanRelevance = Get-EventRelevance "$humanTitle`n$humanSummary" $artifactType
-            $humanEventKey = New-StableEventKey "codex" "session" @($file.FullName, $Date, "human")
+            $humanEventKey = New-StableEventKey "codex" "session" @($fileEntry.identity, $Date, "human")
             [void]$result.Add((New-InternEvent -Date $Date -Source "codex" -Category $category -Actor "human" -Title $humanTitle -Details "人工介入: $humanSummary" -Evidence $relative -Confidence "medium" -Include $false -NeedsHumanReview $false -Relevance $humanRelevance -ArtifactType $artifactType -EventKey $humanEventKey))
         }
     }
@@ -1953,6 +2087,253 @@ function Get-FeishuCommunicationEvents {
     return $result
 }
 
+function Reset-FeishuEventSourceStatus {
+    param([object]$SourceStatus)
+
+    $SourceStatus.feishuEventReceiverStatus = "disabled"
+    $SourceStatus.feishuEventCoverageMode = "not_configured"
+    $SourceStatus.feishuEventCoverageStatus = "not_available"
+    $SourceStatus.feishuEventCoverageStart = "not_available"
+    $SourceStatus.feishuEventWatermark = "not_available"
+    $SourceStatus.feishuEventHadGap = $false
+    $SourceStatus.feishuEventGapReason = "none"
+    $SourceStatus.feishuEventEditCoverage = "not_configured"
+    $SourceStatus.feishuEventMessagesActive = 0
+    $SourceStatus.feishuEventRecalls = 0
+    $SourceStatus.feishuEventRecallReconciliation = "not_available"
+    $SourceStatus.feishuEventCandidatesAccepted = 0
+    $SourceStatus.feishuEventCandidatesWithdrawn = 0
+    $SourceStatus.feishuEventCandidatesRejected = 0
+}
+
+function Get-FeishuEventEventsFromState {
+    param(
+        [object]$Config,
+        [string]$Date,
+        [string]$RepositoryRoot,
+        [object]$SourceStatus,
+        [scriptblock]$EventSettingsProvider = {
+            param($ConfigValue, $RepositoryRootValue)
+            Get-FeishuEventReceiverSettings -Config $ConfigValue -RepositoryRoot $RepositoryRootValue
+        },
+        [scriptblock]$MainSettingsProvider = {
+            param($ConfigValue, $RepositoryRootValue)
+            Get-FeishuReadOnlySettings -Config $ConfigValue -RepositoryRoot $RepositoryRootValue
+        },
+        [scriptblock]$CredentialProvider = {
+            param($Reference)
+            Get-InternCredential -Reference $Reference
+        },
+        [scriptblock]$StateReader = {
+            param($StateDirectory, $DateValue, $ConfigHash, $HmacKey)
+            Read-FeishuEventState -StateDirectory $StateDirectory -Date $DateValue -ConfigHash $ConfigHash -HmacKey $HmacKey
+        },
+        [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow
+    )
+
+    $events = New-Object System.Collections.Generic.List[object]
+    Reset-FeishuEventSourceStatus $SourceStatus
+    $eventSettings = $null
+    try {
+        $values = @(& $EventSettingsProvider $Config $RepositoryRoot)
+        if ($values.Count -ne 1 -or $null -eq $values[0]) { throw "invalid" }
+        $eventSettings = $values[0]
+    } catch {
+        $SourceStatus.feishuEventReceiverStatus = "misconfigured"
+        return @()
+    }
+
+    $eventStatus = [string]$eventSettings.status
+    if (@("disabled", "misconfigured", "configured") -cnotcontains $eventStatus) {
+        $SourceStatus.feishuEventReceiverStatus = "misconfigured"
+        return @()
+    }
+    $SourceStatus.feishuEventReceiverStatus = $eventStatus
+    if ($eventStatus -ceq "disabled") {
+        $SourceStatus.feishuEventCoverageMode = [string]$eventSettings.coverageMode
+        $SourceStatus.feishuEventEditCoverage = [string]$eventSettings.editCoverage
+        return @()
+    }
+    if ($eventStatus -cne "configured") {
+        return @()
+    }
+    $SourceStatus.feishuEventCoverageMode = [string]$eventSettings.coverageMode
+    $SourceStatus.feishuEventEditCoverage = [string]$eventSettings.editCoverage
+
+    $mainSettings = $null
+    try {
+        $values = @(& $MainSettingsProvider $Config $RepositoryRoot)
+        if ($values.Count -ne 1 -or $null -eq $values[0] -or [string]$values[0].status -cne "configured") {
+            throw "invalid"
+        }
+        $mainSettings = $values[0]
+    } catch {
+        $SourceStatus.feishuEventReceiverStatus = "misconfigured"
+        return @()
+    }
+
+    $credential = $null
+    [byte[]]$hmacKey = $null
+    $stateRead = $null
+    $subsequentTombstoneRefs = @{}
+    $recallLookaheadExceeded = $false
+    $recallReconciliationUnsafe = $false
+    $recallReconciliationStatus = "checked_through_current_state"
+    try {
+        $credentialValues = @(& $CredentialProvider ([string]$mainSettings.hmacCredentialReference))
+        if ($credentialValues.Count -ne 1 -or $null -eq $credentialValues[0] -or
+            -not ($credentialValues[0].kind -is [string]) -or [string]$credentialValues[0].kind -cne "hmac_key" -or
+            -not ($credentialValues[0].key -is [byte[]]) -or ([byte[]]$credentialValues[0].key).Length -lt 32) {
+            throw "invalid"
+        }
+        $credential = $credentialValues[0]
+        $hmacKey = New-Object byte[] ([byte[]]$credential.key).Length
+        [Array]::Copy([byte[]]$credential.key, $hmacKey, $hmacKey.Length)
+        $configHash = Get-FeishuReadOnlyCanonicalHash $Config
+        $stateValues = @(& $StateReader ([string]$mainSettings.stateDirectory) $Date $configHash $hmacKey)
+        if ($stateValues.Count -ne 1 -or $null -eq $stateValues[0]) { throw "invalid" }
+        $stateRead = $stateValues[0]
+        if ($stateRead.valid -is [bool] -and [bool]$stateRead.valid -and
+            ($null -eq $stateRead.value -or
+             -not (Test-FeishuEventStateObject -State $stateRead.value -ExpectedDate $Date -ExpectedConfigHash $configHash -HmacKey $hmacKey))) {
+            $stateRead = [pscustomobject]@{ valid = $false; status = "invalid"; value = $null }
+        }
+
+        $targetDateValue = [DateTime]::MinValue
+        if (-not [DateTime]::TryParseExact(
+            $Date,
+            "yyyy-MM-dd",
+            [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::None,
+            [ref]$targetDateValue
+        )) { throw "invalid" }
+        $currentLocalDate = [TimeZoneInfo]::ConvertTime($Now.ToUniversalTime(), $mainSettings.timeZone).Date
+        $lookaheadDays = [int]($currentLocalDate - $targetDateValue.Date).TotalDays
+        if ($lookaheadDays -gt 31) {
+            $recallLookaheadExceeded = $true
+            $recallReconciliationStatus = "lookahead_limit_exceeded"
+        } elseif ($lookaheadDays -gt 0) {
+            for ($offset = 1; $offset -le $lookaheadDays; $offset++) {
+                $laterDate = $targetDateValue.AddDays($offset).ToString("yyyy-MM-dd", [Globalization.CultureInfo]::InvariantCulture)
+                $laterValues = @(& $StateReader ([string]$mainSettings.stateDirectory) $laterDate $configHash $hmacKey)
+                if ($laterValues.Count -ne 1 -or $null -eq $laterValues[0] -or
+                    -not ($laterValues[0].valid -is [bool])) {
+                    $recallReconciliationUnsafe = $true
+                    $recallReconciliationStatus = "invalid_later_state"
+                    continue
+                }
+                if (-not [bool]$laterValues[0].valid) {
+                    if ([string]$laterValues[0].status -ceq "missing") {
+                        if ($recallReconciliationStatus -cne "invalid_later_state") {
+                            $recallReconciliationStatus = "partial"
+                        }
+                    } else {
+                        $recallReconciliationUnsafe = $true
+                        $recallReconciliationStatus = "invalid_later_state"
+                    }
+                    continue
+                }
+                if ($null -eq $laterValues[0].value -or
+                    -not (Test-FeishuEventStateObject -State $laterValues[0].value -ExpectedDate $laterDate -ExpectedConfigHash $configHash -HmacKey $hmacKey)) {
+                    $recallReconciliationUnsafe = $true
+                    $recallReconciliationStatus = "invalid_later_state"
+                    continue
+                }
+                foreach ($tombstone in @($laterValues[0].value.tombstones)) {
+                    $subsequentTombstoneRefs[[string]$tombstone.messageRef] = $true
+                }
+            }
+        } elseif ($lookaheadDays -lt 0) {
+            $recallReconciliationStatus = "not_applicable"
+        }
+    } catch {
+        $SourceStatus.feishuEventReceiverStatus = "credential_or_state_unavailable"
+        return @()
+    } finally {
+        if ($null -ne $hmacKey) { [Array]::Clear($hmacKey, 0, $hmacKey.Length) }
+        if ($null -ne $credential -and $credential.key -is [byte[]]) {
+            [Array]::Clear($credential.key, 0, $credential.key.Length)
+        }
+    }
+
+    if (-not ($stateRead.valid -is [bool]) -or -not [bool]$stateRead.valid -or $null -eq $stateRead.value) {
+        $readStatus = [string]$stateRead.status
+        $SourceStatus.feishuEventReceiverStatus = switch ($readStatus) {
+            "missing" { "missing_state" }
+            "misconfigured" { "misconfigured" }
+            default { "invalid_state" }
+        }
+        return @()
+    }
+
+    $state = $stateRead.value
+    $SourceStatus.feishuEventRecallReconciliation = $recallReconciliationStatus
+    $SourceStatus.feishuEventCoverageStatus = [string]$state.coverageStatus
+    $SourceStatus.feishuEventCoverageStart = $(
+        if ([string]::IsNullOrWhiteSpace([string]$state.coverageStart)) { "not_available" } else { [string]$state.coverageStart }
+    )
+    $SourceStatus.feishuEventWatermark = $(
+        if ([string]::IsNullOrWhiteSpace([string]$state.watermark)) { "not_available" } else { [string]$state.watermark }
+    )
+    $SourceStatus.feishuEventHadGap = [bool]$state.hadGap
+    $SourceStatus.feishuEventGapReason = [string]$state.gapReason
+    $SourceStatus.feishuEventMessagesActive = @($state.messages).Count
+    $SourceStatus.feishuEventRecalls = @($state.tombstones).Count
+    $SourceStatus.feishuEventReceiverStatus = $(
+        if ([string]$state.coverageStatus -ceq "continuous") { "loaded" } else { "partial" }
+    )
+    if ([string]$SourceStatus.feishuEventRecallReconciliation -in @("partial", "lookahead_limit_exceeded", "invalid_later_state")) {
+        $SourceStatus.feishuEventReceiverStatus = "partial"
+    }
+    if ($recallLookaheadExceeded -or $recallReconciliationUnsafe) {
+        $SourceStatus.feishuEventCandidatesRejected = @($state.candidates).Count
+        return @()
+    }
+
+    foreach ($candidate in @($state.candidates)) {
+        $withdrawnLater = $false
+        foreach ($messageRef in @($candidate.messageRefs)) {
+            if ($subsequentTombstoneRefs.ContainsKey([string]$messageRef)) {
+                $withdrawnLater = $true
+                break
+            }
+        }
+        if ($withdrawnLater) {
+            $SourceStatus.feishuEventCandidatesWithdrawn++
+            continue
+        }
+        $candidateValid = (Test-FeishuReadOnlyPersistedCandidate $candidate @($mainSettings.sensitiveAliases))
+        if (-not $candidateValid -or [string]$candidate.counterpartyRole -cne "group") {
+            $SourceStatus.feishuEventCandidatesRejected++
+            $SourceStatus.feishuEventReceiverStatus = "partial"
+            continue
+        }
+
+        $disposition = [string]$candidate.reportDisposition
+        if ([bool]$candidate.completionClaim -or
+            (Test-FeishuCompletionClaim ([string]$candidate.safeSummary)) -or
+            (Test-FeishuAmbiguousClaim ([string]$candidate.safeSummary))) {
+            $disposition = "review_only"
+        }
+        $title = "与项目成员$(switch ([string]$candidate.communicationType) {
+            "technical_discussion" { "讨论技术问题" }
+            "collaboration" { "开展研发协作沟通" }
+            "requirement_confirmation" { "确认需求" }
+            default { "确认沟通结论" }
+        })"
+        $details = "沟通摘要：$([string]$candidate.safeSummary)；沟通类型：$(Get-FeishuCommunicationTypeText ([string]$candidate.communicationType))；结果：$(Get-FeishuCommunicationOutcomeText ([string]$candidate.outcome))"
+        $eventKey = New-StableEventKey "feishu_event_group" "communication" @([string]$candidate.candidateId)
+        [void]$events.Add((New-InternEvent `
+            -Date $Date -Source "feishu_event_group" -Category "communication" -Actor "human" `
+            -Title $title -Details $details -Evidence "" -Confidence "low" `
+            -Include ($disposition -ceq "communication") -NeedsHumanReview $true -Relevance "medium" `
+            -ArtifactType "communication" -EventKey $eventKey -ReportDisposition $disposition `
+            -EventFingerprint $eventKey -SummaryOrigin "model"))
+        $SourceStatus.feishuEventCandidatesAccepted++
+    }
+    return @($events.ToArray())
+}
+
 function Get-GitHubEvents {
     param(
         [object]$GitHubConfig,
@@ -2041,7 +2422,11 @@ function Get-LightweightDailySummary {
         $_.needsHumanReview -or
         ($_.PSObject.Properties.Name -contains "reportDisposition" -and $_.reportDisposition -eq "review_only")
     })
-    $focusEvents = @($completedEvents + $communicationEvents)
+    $focusCommunicationEvents = @($communicationEvents | Where-Object {
+        -not ($_.PSObject.Properties.Name -contains "summaryOrigin") -or
+        [string]$_.summaryOrigin -cne "model"
+    })
+    $focusEvents = @($completedEvents + $focusCommunicationEvents)
 
     $rankedEvents = New-Object System.Collections.Generic.List[object]
     foreach ($event in $focusEvents) {
@@ -2188,6 +2573,8 @@ function Add-SourceStatusSection {
     }
     Add-Line $Lines "- Manual notes: $($SourceStatus.manualNotesStatus)"
     Add-Line $Lines "- Feishu communication: $($SourceStatus.feishuCommunicationStatus); $($SourceStatus.feishuCommunicationRecordsRead) read, $($SourceStatus.feishuCommunicationRecordsAccepted) accepted, $($SourceStatus.feishuCommunicationRecordsFiltered) filtered, $($SourceStatus.feishuCommunicationRecordsHidden) hidden, $($SourceStatus.feishuCommunicationRecordsRejected) rejected, $($SourceStatus.feishuCommunicationConflicts) conflicts"
+    Add-Line $Lines "- Feishu read-only collection: $($SourceStatus.feishuReadOnlyCollectionStatus); topic window $($SourceStatus.topicWindowStatus); $($SourceStatus.directChatsConfigured) direct configured, $($SourceStatus.groupChatsDiscovered) groups discovered, $($SourceStatus.chatsProcessed) chats processed, $($SourceStatus.messagesFetched) messages fetched, $($SourceStatus.messagesDeduplicated) messages deduplicated, $($SourceStatus.messagesWithdrawn) withdrawn, $($SourceStatus.messagesSubmittedToModel) submitted to model, $($SourceStatus.candidatesReturned) candidates returned, $($SourceStatus.candidatesCommunication) communication, $($SourceStatus.candidatesReviewOnly) review only, $($SourceStatus.candidatesHidden) hidden, $($SourceStatus.candidatesRejected) rejected, $($SourceStatus.fetchFailures) fetch failures, $($SourceStatus.modelBatchFailures) model failures, $($SourceStatus.unsupportedMessages) unsupported"
+    Add-Line $Lines "- Feishu long-connection events: $($SourceStatus.feishuEventReceiverStatus); coverageMode $($SourceStatus.feishuEventCoverageMode); coverage $($SourceStatus.feishuEventCoverageStatus); coverageStart $($SourceStatus.feishuEventCoverageStart); watermark $($SourceStatus.feishuEventWatermark); gap $(([bool]$SourceStatus.feishuEventHadGap).ToString().ToLowerInvariant()); gapReason $($SourceStatus.feishuEventGapReason); editCoverage $($SourceStatus.feishuEventEditCoverage); recallReconciliation $($SourceStatus.feishuEventRecallReconciliation); $($SourceStatus.feishuEventMessagesActive) active messages, $($SourceStatus.feishuEventRecalls) recalls, $($SourceStatus.feishuEventCandidatesAccepted) candidates accepted, $($SourceStatus.feishuEventCandidatesWithdrawn) candidates withdrawn, $($SourceStatus.feishuEventCandidatesRejected) candidates rejected; historyBeforeCoverageStart not_covered; realtimeEditCompleteness not_claimed"
     Add-Line $Lines "- GitHub: $($SourceStatus.githubStatus)"
     Add-Line $Lines "- Event pipeline: $($SourceStatus.eventsCollected) collected, $($SourceStatus.eventsAfterDedup) after dedup, $($SourceStatus.duplicatesCollapsed) duplicates collapsed, $($SourceStatus.dedupKeyCollisions) key collisions"
 }
@@ -2255,6 +2642,60 @@ foreach ($event in (Get-ManualFeishuEvents $config.feishu $Date $sourceStatus)) 
 }
 
 foreach ($event in (Get-FeishuCommunicationEvents $config $Date $repositoryRoot $sourceStatus)) {
+    [void]$events.Add($event)
+}
+
+if (-not [string]::IsNullOrWhiteSpace($FeishuRunId)) {
+    $handoffSettings = Get-FeishuReadOnlySettings $config $repositoryRoot
+    $handoff = [pscustomobject]@{ valid = $false; value = $null }
+    if ([string]$handoffSettings.status -ceq "configured") {
+        try {
+            $handoff = Read-FeishuReadOnlyRunHandoffOnce `
+                -ExpectedRunId $FeishuRunId -ExpectedDate $Date `
+                -ExpectedConfigHash (Get-FeishuReadOnlyCanonicalHash $config) `
+                -Settings $handoffSettings -CredentialProvider { param($Reference); Get-InternCredential -Reference $Reference } `
+                -Now ([DateTimeOffset]::UtcNow)
+        } catch { $handoff = [pscustomobject]@{ valid = $false; value = $null } }
+    }
+    if (-not $handoff.valid) {
+        $sourceStatus.feishuReadOnlyCollectionStatus = "policy_unconfirmed"
+    } else {
+        $summary = $handoff.value.statusSummary
+        $sourceStatus.feishuReadOnlyCollectionStatus = [string]$summary.feishuReadOnlyCollectionStatus
+        $sourceStatus.topicWindowStatus = [string]$summary.topicWindowStatus
+        if (@("loaded", "no_messages", "partial") -ccontains [string]$summary.feishuReadOnlyCollectionStatus) {
+            $readOnlyEvents = @(Get-FeishuReadOnlyEventsFromState $config $Date $repositoryRoot $sourceStatus `
+                -ExpectedStateHash ([string]$handoff.value.stateHash) -ExpectedWindowHash ([string]$handoff.value.windowHash))
+            $summaryMatches = ([string]$sourceStatus.feishuReadOnlyCollectionStatus -ceq [string]$summary.feishuReadOnlyCollectionStatus)
+            foreach ($name in @(
+                "directChatsConfigured", "groupChatsDiscovered", "chatsProcessed", "messagesFetched",
+                "messagesDeduplicated", "messagesWithdrawn", "messagesSubmittedToModel", "candidatesReturned",
+                "candidatesCommunication", "candidatesReviewOnly", "candidatesHidden", "candidatesRejected",
+                "fetchFailures", "modelBatchFailures", "unsupportedMessages"
+            )) {
+                if ([int]$sourceStatus.$name -ne [int]$summary.$name) { $summaryMatches = $false }
+            }
+            if (-not $summaryMatches) {
+                $sourceStatus.feishuReadOnlyCollectionStatus = "partial"
+            } else {
+                foreach ($event in $readOnlyEvents) { [void]$events.Add($event) }
+            }
+        }
+    }
+} else {
+    # A standalone generator has no trustworthy evidence that an on-disk
+    # read-only snapshot belongs to the current collection attempt.  The
+    # v0.11 state is therefore consumed only through the one-shot handoff.
+    # Missing/disabled v0.11 configuration retains the v0.10 public output.
+    $standaloneSettings = Get-FeishuReadOnlySettings $config $repositoryRoot
+    if ([string]$standaloneSettings.status -ceq "configured") {
+        $sourceStatus.feishuReadOnlyCollectionStatus = "policy_unconfirmed"
+    } else {
+        $sourceStatus.feishuReadOnlyCollectionStatus = [string]$standaloneSettings.status
+    }
+}
+
+foreach ($event in (Get-FeishuEventEventsFromState $config $Date $repositoryRoot $sourceStatus)) {
     [void]$events.Add($event)
 }
 

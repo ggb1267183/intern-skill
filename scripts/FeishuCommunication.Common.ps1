@@ -612,7 +612,7 @@ function Test-FeishuLocalDriveAbsolutePathShape {
         $trimmedSegment = $segment.TrimEnd([char[]]@([char]32, [char]46))
         if ($trimmedSegment -cne $segment -or
             $segment -match '[<>:"|?*]' -or
-            $trimmedSegment -match '(?i)^(?:CON|PRN|AUX|NUL|CLOCK\$|CONIN\$|CONOUT\$|COM[1-9]|LPT[1-9])(?:\..*)?$') {
+            $trimmedSegment -match '(?i)^(?:CON|PRN|AUX|NUL|CLOCK\$|CONIN\$|CONOUT\$|COM(?:[1-9]|[¹²³])|LPT(?:[1-9]|[¹²³]))(?:\..*)?$') {
             return $false
         }
     }

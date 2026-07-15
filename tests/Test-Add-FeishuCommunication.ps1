@@ -1198,6 +1198,66 @@ try {
         }
     }
 
+    Invoke-TestCase "上标 DOS 设备名在 ConfigPath 与 helper 路径中零文件系统探测" {
+        $reservedNames = @('COM¹', 'COM²', 'COM³', 'LPT¹', 'LPT²', 'LPT³')
+        $pathCases = New-Object System.Collections.Generic.List[object]
+        foreach ($reservedName in $reservedNames) {
+            [void]$pathCases.Add([pscustomobject]@{
+                configPath = "C:\$reservedName\config.json"
+                recordsDirectory = "C:\$reservedName\records"
+            })
+            [void]$pathCases.Add([pscustomobject]@{
+                configPath = "C:\fixture\$($reservedName.ToLowerInvariant()).txt\nested\config.json"
+                recordsDirectory = "C:\fixture\nested\$($reservedName.ToLowerInvariant()).log\records"
+            })
+        }
+
+        foreach ($pathCase in $pathCases) {
+            Assert-TestFalse (Test-FeishuLocalDriveAbsolutePathShape $pathCase.configPath) "A superscript DOS device ConfigPath passed the pure string gate."
+            Assert-TestFalse (Test-FeishuLocalDriveAbsolutePathShape $pathCase.recordsDirectory) "A superscript DOS device recordsDirectory passed the pure string gate."
+
+            $configProbe = [pscustomobject]@{ drive = 0; test = 0; item = 0; resolve = 0; open = 0; read = 0 }
+            $configRead = & {
+                function Get-FeishuLocalDriveType { param([string]$DriveRoot); $configProbe.drive++; throw "DriveType must not be queried." }
+                function Test-Path { param($LiteralPath, $PathType, $ErrorAction); $configProbe.test++; throw "Test-Path must not be called." }
+                function Get-Item { param($LiteralPath, $Force, $ErrorAction); $configProbe.item++; throw "Get-Item must not be called." }
+                function Resolve-Path { param($LiteralPath, $ErrorAction); $configProbe.resolve++; throw "Resolve-Path must not be called." }
+                function Open-FeishuLocalConfigReadStream { param([string]$ConfigPath); $configProbe.open++; throw "Config open must not be called." }
+                function Read-FeishuStrictJsonFromStream { param([System.IO.Stream]$Stream); $configProbe.read++; throw "Config read must not be called." }
+                Read-FeishuLocalConfig $pathCase.configPath
+            }
+            Assert-TestFalse $configRead.valid "A superscript DOS device ConfigPath was accepted."
+            Assert-TestEqual 0 ($configProbe.drive + $configProbe.test + $configProbe.item + $configProbe.resolve + $configProbe.open + $configProbe.read) "A superscript DOS device ConfigPath reached filesystem probing."
+
+            $config = [pscustomobject]@{
+                timezone = 'Asia/Shanghai'
+                gitRepositories = @()
+                feishuCommunication = [pscustomobject]@{
+                    enabled = $true
+                    recordsDirectory = $pathCase.recordsDirectory
+                }
+            }
+            $helperProbe = [pscustomobject]@{ drive = 0; test = 0; item = 0; resolve = 0; writer = 0; input = 0; clock = 0; guid = 0 }
+            $helperOutcome = & {
+                function Read-FeishuLocalConfig { param([string]$PathValue); return [pscustomobject]@{ valid = $true; value = $config } }
+                function Get-FeishuLocalDriveType { param([string]$DriveRoot); $helperProbe.drive++; throw "DriveType must not be queried." }
+                function Test-Path { param($LiteralPath, $PathType, $ErrorAction); $helperProbe.test++; throw "Test-Path must not be called." }
+                function Get-Item { param($LiteralPath, $Force, $ErrorAction); $helperProbe.item++; throw "Get-Item must not be called." }
+                function Resolve-Path { param($LiteralPath, $ErrorAction); $helperProbe.resolve++; throw "Resolve-Path must not be called." }
+                function Write-FeishuCommunicationRecordLocked { param($RecordPath, $RecordsDirectory, $Record); $helperProbe.writer++; throw "Writer must not be called." }
+                Invoke-AddFeishuCommunication `
+                    -ConfigPath 'C:\fixture\safe-config.json' `
+                    -ReadValue { param($Field, $Prompt); $helperProbe.input++; return 'q' } `
+                    -Confirm { return $true } `
+                    -Clock { $helperProbe.clock++; return [DateTimeOffset]::UtcNow } `
+                    -Guid { $helperProbe.guid++; return [guid]::NewGuid() }
+            }
+            Assert-TestEqual 'Error' $helperOutcome.status "The helper did not reject a superscript DOS device recordsDirectory."
+            Assert-TestEqual 'setup' $helperOutcome.code "The helper returned the wrong generic setup code."
+            Assert-TestEqual 0 ($helperProbe.drive + $helperProbe.test + $helperProbe.item + $helperProbe.resolve + $helperProbe.writer + $helperProbe.input + $helperProbe.clock + $helperProbe.guid) "A superscript DOS device recordsDirectory reached helper or filesystem work."
+        }
+    }
+
     Invoke-TestCase "bare JWT Bearer 允许与真实凭据阻断" {
         foreach ($allowedFixture in @(
             "JWT",
