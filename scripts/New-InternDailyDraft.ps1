@@ -296,6 +296,53 @@ function Get-DefaultFilters {
     }
 }
 
+function Get-InternFeishuPresentationPolicy {
+    param([object]$Config)
+
+    $manualNotesConfig = $null
+    $manualCommunicationConfig = $null
+    $readOnlyCollectionConfig = $null
+    $eventReceiverConfig = $null
+    if ($null -ne $Config) {
+        if ($Config.PSObject.Properties.Name -contains "feishu") {
+            $manualNotesConfig = $Config.feishu
+        }
+        if ($Config.PSObject.Properties.Name -contains "feishuCommunication") {
+            $manualCommunicationConfig = $Config.feishuCommunication
+        }
+        if ($Config.PSObject.Properties.Name -contains "feishuReadOnlyCollection") {
+            $readOnlyCollectionConfig = $Config.feishuReadOnlyCollection
+        }
+        if ($Config.PSObject.Properties.Name -contains "feishuEventReceiver") {
+            $eventReceiverConfig = $Config.feishuEventReceiver
+        }
+    }
+
+    $sourceEnabled = [ordered]@{
+        manualNotes = (Get-ConfigBool $manualNotesConfig "enabled" $false)
+        manualCommunication = (Get-ConfigBool $manualCommunicationConfig "enabled" $false)
+        readOnlyCollection = (Get-ConfigBool $readOnlyCollectionConfig "enabled" $false)
+        eventReceiver = (Get-ConfigBool $eventReceiverConfig "enabled" $false)
+    }
+    $includeFeishuDetails = (
+        $sourceEnabled.manualNotes -or
+        $sourceEnabled.manualCommunication -or
+        $sourceEnabled.readOnlyCollection -or
+        $sourceEnabled.eventReceiver
+    )
+
+    return [pscustomobject]@{
+        includeHumanSummary = [bool]$includeFeishuDetails
+        includeHumanSourceStatus = [bool]$includeFeishuDetails
+        sourceStates = [pscustomobject]@{
+            manualNotes = $(if ($sourceEnabled.manualNotes) { "enabled" } else { "disabled" })
+            manualCommunication = $(if ($sourceEnabled.manualCommunication) { "enabled" } else { "disabled" })
+            readOnlyCollection = $(if ($sourceEnabled.readOnlyCollection) { "enabled" } else { "disabled" })
+            eventReceiver = $(if ($sourceEnabled.eventReceiver) { "enabled" } else { "disabled" })
+        }
+    }
+}
+
 function Get-ShortTitle {
     param(
         [string]$Text,
@@ -1170,6 +1217,70 @@ function Get-EventFilterText {
     ) -join "`n"
 }
 
+function Resolve-InternEventFilterPolicy {
+    param(
+        [object]$Event,
+        [object]$Filters
+    )
+
+    $reportDisposition = "standard"
+    if ($Event.PSObject.Properties.Name -contains "reportDisposition" -and
+        -not [string]::IsNullOrWhiteSpace([string]$Event.reportDisposition)) {
+        $reportDisposition = [string]$Event.reportDisposition
+    }
+    if ($reportDisposition -eq "review_only") {
+        return [pscustomobject]@{
+            include = $false
+            needsHumanReview = $true
+            visibility = "review_only"
+            reasonCode = "report_disposition_review_only"
+        }
+    }
+    if ($reportDisposition -eq "communication") {
+        return [pscustomobject]@{
+            include = $true
+            needsHumanReview = [bool]$Event.needsHumanReview
+            visibility = "eligible"
+            reasonCode = "report_disposition_communication"
+        }
+    }
+
+    $text = Get-EventFilterText $Event
+    $includeMatch = Test-KeywordMatch $text $Filters.includeKeywords
+    $excludeMatch = Test-KeywordMatch $text $Filters.excludeKeywords
+
+    if ($excludeMatch) {
+        return [pscustomobject]@{
+            include = $false
+            needsHumanReview = $false
+            visibility = "excluded"
+            reasonCode = "exclude_keyword"
+        }
+    }
+    if ($Event.relevance -eq "low") {
+        return [pscustomobject]@{
+            include = $false
+            needsHumanReview = $true
+            visibility = "review_only"
+            reasonCode = "low_relevance"
+        }
+    }
+    if ($includeMatch -or $Event.relevance -eq "high") {
+        return [pscustomobject]@{
+            include = $true
+            needsHumanReview = [bool]($Event.needsHumanReview -or $Event.confidence -eq "low")
+            visibility = "eligible"
+            reasonCode = $(if ($includeMatch) { "include_keyword" } else { "high_relevance" })
+        }
+    }
+    return [pscustomobject]@{
+        include = $false
+        needsHumanReview = $true
+        visibility = "review_only"
+        reasonCode = "no_include_match"
+    }
+}
+
 function Set-EventFilterState {
     param(
         [object[]]$Events,
@@ -1177,38 +1288,11 @@ function Set-EventFilterState {
     )
 
     foreach ($event in $Events) {
-        $reportDisposition = "standard"
-        if ($event.PSObject.Properties.Name -contains "reportDisposition" -and
-            -not [string]::IsNullOrWhiteSpace([string]$event.reportDisposition)) {
-            $reportDisposition = [string]$event.reportDisposition
-        }
-        if ($reportDisposition -eq "review_only") {
-            $event.include = $false
-            $event.needsHumanReview = $true
-            continue
-        }
-        if ($reportDisposition -eq "communication") {
-            $event.include = $true
-            continue
-        }
-
-        $text = Get-EventFilterText $event
-        $includeMatch = Test-KeywordMatch $text $Filters.includeKeywords
-        $excludeMatch = Test-KeywordMatch $text $Filters.excludeKeywords
-
-        if ($event.relevance -eq "low") {
-            $event.include = $false
-            $event.needsHumanReview = $true
-        } elseif ($includeMatch -or $event.relevance -eq "high") {
-            $event.include = $true
-            $event.needsHumanReview = [bool]($event.needsHumanReview -or $event.confidence -eq "low")
-        } elseif ($excludeMatch) {
-            $event.include = $false
-            $event.needsHumanReview = $true
-        } else {
-            $event.include = $false
-            $event.needsHumanReview = $true
-        }
+        $decision = Resolve-InternEventFilterPolicy $event $Filters
+        $event.include = [bool]$decision.include
+        $event.needsHumanReview = [bool]$decision.needsHumanReview
+        $event | Add-Member -NotePropertyName visibility -NotePropertyValue ([string]$decision.visibility) -Force
+        $event | Add-Member -NotePropertyName reasonCode -NotePropertyValue ([string]$decision.reasonCode) -Force
     }
     return @($Events)
 }
@@ -2500,7 +2584,8 @@ function Get-LightweightDailySummary {
 function Add-DailySummarySection {
     param(
         [System.Collections.Generic.List[string]]$Lines,
-        [object]$Summary
+        [object]$Summary,
+        [bool]$IncludeFeishuSources = $true
     )
 
     Add-Line $Lines "# 今日摘要"
@@ -2509,7 +2594,11 @@ function Add-DailySummarySection {
     } else {
         Add-Line $Lines "- 工作重点：$($Summary.focusTitles -join '；')"
     }
-    Add-Line $Lines "- 证据概况：Git $($Summary.gitCount) 项、Codex $($Summary.codexCount) 项、人工笔记 $($Summary.manualCount) 项、飞书沟通摘要 $($Summary.feishuCommunicationCount) 项；问题 $($Summary.problemCount) 项；待确认 $($Summary.reviewCount) 项；同源重复折叠 $($Summary.duplicatesCollapsed) 条"
+    $evidenceOverview = "- 证据概况：Git $($Summary.gitCount) 项、Codex $($Summary.codexCount) 项、人工笔记 $($Summary.manualCount) 项"
+    if ($IncludeFeishuSources) {
+        $evidenceOverview = "$evidenceOverview、飞书沟通摘要 $($Summary.feishuCommunicationCount) 项"
+    }
+    Add-Line $Lines "$evidenceOverview；问题 $($Summary.problemCount) 项；待确认 $($Summary.reviewCount) 项；同源重复折叠 $($Summary.duplicatesCollapsed) 条"
 }
 
 function Format-EventLine {
@@ -2562,7 +2651,8 @@ function Add-EventSection {
 function Add-SourceStatusSection {
     param(
         [System.Collections.Generic.List[string]]$Lines,
-        [object]$SourceStatus
+        [object]$SourceStatus,
+        [bool]$IncludeFeishuSources = $true
     )
 
     Add-Line $Lines "# 数据源状态"
@@ -2572,9 +2662,11 @@ function Add-SourceStatusSection {
         Add-Line $Lines "- Git status: $($SourceStatus.gitStatus)"
     }
     Add-Line $Lines "- Manual notes: $($SourceStatus.manualNotesStatus)"
-    Add-Line $Lines "- Feishu communication: $($SourceStatus.feishuCommunicationStatus); $($SourceStatus.feishuCommunicationRecordsRead) read, $($SourceStatus.feishuCommunicationRecordsAccepted) accepted, $($SourceStatus.feishuCommunicationRecordsFiltered) filtered, $($SourceStatus.feishuCommunicationRecordsHidden) hidden, $($SourceStatus.feishuCommunicationRecordsRejected) rejected, $($SourceStatus.feishuCommunicationConflicts) conflicts"
-    Add-Line $Lines "- Feishu read-only collection: $($SourceStatus.feishuReadOnlyCollectionStatus); topic window $($SourceStatus.topicWindowStatus); $($SourceStatus.directChatsConfigured) direct configured, $($SourceStatus.groupChatsDiscovered) groups discovered, $($SourceStatus.chatsProcessed) chats processed, $($SourceStatus.messagesFetched) messages fetched, $($SourceStatus.messagesDeduplicated) messages deduplicated, $($SourceStatus.messagesWithdrawn) withdrawn, $($SourceStatus.messagesSubmittedToModel) submitted to model, $($SourceStatus.candidatesReturned) candidates returned, $($SourceStatus.candidatesCommunication) communication, $($SourceStatus.candidatesReviewOnly) review only, $($SourceStatus.candidatesHidden) hidden, $($SourceStatus.candidatesRejected) rejected, $($SourceStatus.fetchFailures) fetch failures, $($SourceStatus.modelBatchFailures) model failures, $($SourceStatus.unsupportedMessages) unsupported"
-    Add-Line $Lines "- Feishu long-connection events: $($SourceStatus.feishuEventReceiverStatus); coverageMode $($SourceStatus.feishuEventCoverageMode); coverage $($SourceStatus.feishuEventCoverageStatus); coverageStart $($SourceStatus.feishuEventCoverageStart); watermark $($SourceStatus.feishuEventWatermark); gap $(([bool]$SourceStatus.feishuEventHadGap).ToString().ToLowerInvariant()); gapReason $($SourceStatus.feishuEventGapReason); editCoverage $($SourceStatus.feishuEventEditCoverage); recallReconciliation $($SourceStatus.feishuEventRecallReconciliation); $($SourceStatus.feishuEventMessagesActive) active messages, $($SourceStatus.feishuEventRecalls) recalls, $($SourceStatus.feishuEventCandidatesAccepted) candidates accepted, $($SourceStatus.feishuEventCandidatesWithdrawn) candidates withdrawn, $($SourceStatus.feishuEventCandidatesRejected) candidates rejected; historyBeforeCoverageStart not_covered; realtimeEditCompleteness not_claimed"
+    if ($IncludeFeishuSources) {
+        Add-Line $Lines "- Feishu communication: $($SourceStatus.feishuCommunicationStatus); $($SourceStatus.feishuCommunicationRecordsRead) read, $($SourceStatus.feishuCommunicationRecordsAccepted) accepted, $($SourceStatus.feishuCommunicationRecordsFiltered) filtered, $($SourceStatus.feishuCommunicationRecordsHidden) hidden, $($SourceStatus.feishuCommunicationRecordsRejected) rejected, $($SourceStatus.feishuCommunicationConflicts) conflicts"
+        Add-Line $Lines "- Feishu read-only collection: $($SourceStatus.feishuReadOnlyCollectionStatus); topic window $($SourceStatus.topicWindowStatus); $($SourceStatus.directChatsConfigured) direct configured, $($SourceStatus.groupChatsDiscovered) groups discovered, $($SourceStatus.chatsProcessed) chats processed, $($SourceStatus.messagesFetched) messages fetched, $($SourceStatus.messagesDeduplicated) messages deduplicated, $($SourceStatus.messagesWithdrawn) withdrawn, $($SourceStatus.messagesSubmittedToModel) submitted to model, $($SourceStatus.candidatesReturned) candidates returned, $($SourceStatus.candidatesCommunication) communication, $($SourceStatus.candidatesReviewOnly) review only, $($SourceStatus.candidatesHidden) hidden, $($SourceStatus.candidatesRejected) rejected, $($SourceStatus.fetchFailures) fetch failures, $($SourceStatus.modelBatchFailures) model failures, $($SourceStatus.unsupportedMessages) unsupported"
+        Add-Line $Lines "- Feishu long-connection events: $($SourceStatus.feishuEventReceiverStatus); coverageMode $($SourceStatus.feishuEventCoverageMode); coverage $($SourceStatus.feishuEventCoverageStatus); coverageStart $($SourceStatus.feishuEventCoverageStart); watermark $($SourceStatus.feishuEventWatermark); gap $(([bool]$SourceStatus.feishuEventHadGap).ToString().ToLowerInvariant()); gapReason $($SourceStatus.feishuEventGapReason); editCoverage $($SourceStatus.feishuEventEditCoverage); recallReconciliation $($SourceStatus.feishuEventRecallReconciliation); $($SourceStatus.feishuEventMessagesActive) active messages, $($SourceStatus.feishuEventRecalls) recalls, $($SourceStatus.feishuEventCandidatesAccepted) candidates accepted, $($SourceStatus.feishuEventCandidatesWithdrawn) candidates withdrawn, $($SourceStatus.feishuEventCandidatesRejected) candidates rejected; historyBeforeCoverageStart not_covered; realtimeEditCompleteness not_claimed"
+    }
     Add-Line $Lines "- GitHub: $($SourceStatus.githubStatus)"
     Add-Line $Lines "- Event pipeline: $($SourceStatus.eventsCollected) collected, $($SourceStatus.eventsAfterDedup) after dedup, $($SourceStatus.duplicatesCollapsed) duplicates collapsed, $($SourceStatus.dedupKeyCollisions) key collisions"
 }
@@ -2589,6 +2681,7 @@ if (-not $configRead.valid) {
     throw "Config file is not valid strict UTF-8 JSON."
 }
 $config = $configRead.value
+$feishuPresentationPolicy = Get-InternFeishuPresentationPolicy $config
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $configuredGit = ""
 if ($config.PSObject.Properties.Name -contains "gitExecutable") {
@@ -2751,7 +2844,7 @@ $humanEvents = @($standardIncludedEvents | Where-Object { $_.actor -eq "human" -
 
 if ($summaryEnabled) {
     $summary = Get-LightweightDailySummary $filteredEvents $summaryMaxItems $sourceStatus
-    Add-DailySummarySection $lines $summary
+    Add-DailySummarySection $lines $summary $feishuPresentationPolicy.includeHumanSummary
     Add-Line $lines
 }
 
@@ -2783,7 +2876,7 @@ Add-Line $lines "# 明日改进计划"
 Add-Line $lines "- [待人工确认] 根据今日完成情况、问题记录和人工确认结果补充明日改进计划。"
 Add-Line $lines
 
-Add-SourceStatusSection $lines $sourceStatus
+Add-SourceStatusSection $lines $sourceStatus $feishuPresentationPolicy.includeHumanSourceStatus
 Add-Line $lines
 
 Add-Line $lines "# 人工确认区"
