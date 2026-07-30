@@ -253,6 +253,26 @@ function Assert-TestOutcomeMarkdown {
     Assert-TestContains $summarySection "飞书沟通摘要 $($Cases.Count) 项" "The final Markdown communication count is incorrect."
 }
 
+function Get-TestGeneratorSourceText {
+    param([string]$GeneratorPath)
+
+    $sourcePaths = New-Object System.Collections.Generic.List[string]
+    [void]$sourcePaths.Add($GeneratorPath)
+    $moduleRoot = Join-Path (Split-Path -Parent $GeneratorPath) "InternDailyDraft"
+    if (Test-Path -LiteralPath $moduleRoot -PathType Container) {
+        foreach ($modulePath in @(Get-ChildItem -LiteralPath $moduleRoot -Filter "*.ps1" -File |
+                Sort-Object Name |
+                Select-Object -ExpandProperty FullName)) {
+            [void]$sourcePaths.Add($modulePath)
+        }
+    }
+
+    $strictUtf8 = New-Object System.Text.UTF8Encoding($false, $true)
+    return (@($sourcePaths.ToArray() | ForEach-Object {
+        [System.IO.File]::ReadAllText($_, $strictUtf8)
+    }) -join [System.Environment]::NewLine)
+}
+
 function New-TestGeneratorShadow {
     param(
         [string]$Root,
@@ -270,6 +290,7 @@ function New-TestGeneratorShadow {
     $shadowOpenAICommon = Join-Path $scriptsDirectory "DeepSeekCommunicationExtraction.Common.ps1"
     $shadowEventSettingsCommon = Join-Path $scriptsDirectory "FeishuEventSettings.Common.ps1"
     $shadowEventStateCommon = Join-Path $scriptsDirectory "FeishuEventState.Common.ps1"
+    $shadowModules = Join-Path $scriptsDirectory "InternDailyDraft"
     Copy-Item -LiteralPath (Join-Path $RepositoryRoot "scripts\New-InternDailyDraft.ps1") -Destination $shadowGenerator
     Copy-Item -LiteralPath (Join-Path $RepositoryRoot "scripts\FeishuCommunication.Common.ps1") -Destination $shadowCommon
     Copy-Item -LiteralPath (Join-Path $RepositoryRoot "scripts\FeishuReadOnly.Common.ps1") -Destination $shadowReadOnlyCommon
@@ -277,6 +298,10 @@ function New-TestGeneratorShadow {
     Copy-Item -LiteralPath (Join-Path $RepositoryRoot "scripts\DeepSeekCommunicationExtraction.Common.ps1") -Destination $shadowOpenAICommon
     Copy-Item -LiteralPath (Join-Path $RepositoryRoot "scripts\FeishuEventSettings.Common.ps1") -Destination $shadowEventSettingsCommon
     Copy-Item -LiteralPath (Join-Path $RepositoryRoot "scripts\FeishuEventState.Common.ps1") -Destination $shadowEventStateCommon
+    New-Item -ItemType Directory -Path $shadowModules -Force | Out-Null
+    foreach ($modulePath in @(Get-ChildItem -LiteralPath (Join-Path $RepositoryRoot "scripts\InternDailyDraft") -Filter "*.ps1" -File)) {
+        Copy-Item -LiteralPath $modulePath.FullName -Destination (Join-Path $shadowModules $modulePath.Name)
+    }
     return [pscustomobject]@{
         root = $shadowRoot
         generator = $shadowGenerator
@@ -291,20 +316,50 @@ function Set-TestShadowMutation {
         [string]$Replacement
     )
 
-    $originalBytes = [System.IO.File]::ReadAllBytes($Path)
-    $hadUtf8Bom = ($originalBytes.Length -ge 3 -and
-        $originalBytes[0] -eq 0xEF -and $originalBytes[1] -eq 0xBB -and $originalBytes[2] -eq 0xBF)
+    $candidatePaths = New-Object System.Collections.Generic.List[string]
+    [void]$candidatePaths.Add($Path)
+    if ([string]::Equals(
+            [System.IO.Path]::GetFileName($Path),
+            "New-InternDailyDraft.ps1",
+            [System.StringComparison]::OrdinalIgnoreCase)) {
+        $moduleRoot = Join-Path (Split-Path -Parent $Path) "InternDailyDraft"
+        if (Test-Path -LiteralPath $moduleRoot -PathType Container) {
+            foreach ($modulePath in @(Get-ChildItem -LiteralPath $moduleRoot -Filter "*.ps1" -File | Sort-Object Name)) {
+                [void]$candidatePaths.Add($modulePath.FullName)
+            }
+        }
+    }
+
     $strictUtf8 = New-Object System.Text.UTF8Encoding($false, $true)
-    $text = [System.IO.File]::ReadAllText($Path, $strictUtf8)
-    $normalizedText = $text.Replace("`r`n", "`n")
     $effectiveOriginal = $Original.Replace("`r`n", "`n")
     $effectiveReplacement = $Replacement.Replace("`r`n", "`n")
-    $occurrences = [regex]::Matches($normalizedText, [regex]::Escape($effectiveOriginal)).Count
+    $matches = New-Object System.Collections.Generic.List[object]
+    foreach ($candidatePath in $candidatePaths.ToArray()) {
+        $candidateText = [System.IO.File]::ReadAllText($candidatePath, $strictUtf8)
+        $candidateNormalizedText = $candidateText.Replace("`r`n", "`n")
+        $candidateOccurrences = [regex]::Matches(
+            $candidateNormalizedText,
+            [regex]::Escape($effectiveOriginal)
+        ).Count
+        if ($candidateOccurrences -gt 0) {
+            [void]$matches.Add([pscustomobject]@{
+                path = $candidatePath
+                text = $candidateNormalizedText
+                occurrences = $candidateOccurrences
+            })
+        }
+    }
+    $occurrences = [int](($matches.ToArray() | Measure-Object -Property occurrences -Sum).Sum)
     Assert-TestEqual 1 $occurrences "The requested shadow mutation target must be unique."
+
+    $match = $matches[0]
+    $originalBytes = [System.IO.File]::ReadAllBytes($match.path)
+    $hadUtf8Bom = ($originalBytes.Length -ge 3 -and
+        $originalBytes[0] -eq 0xEF -and $originalBytes[1] -eq 0xBB -and $originalBytes[2] -eq 0xBF)
     $shadowEncoding = New-Object System.Text.UTF8Encoding($hadUtf8Bom, $true)
     [System.IO.File]::WriteAllText(
-        $Path,
-        $normalizedText.Replace($effectiveOriginal, $effectiveReplacement),
+        $match.path,
+        $match.text.Replace($effectiveOriginal, $effectiveReplacement),
         $shadowEncoding
     )
 }
@@ -1340,7 +1395,7 @@ try {
     }
 
     Invoke-TestCase "ConfigPath UNC slash 与映射盘均零目标文件系统探测" {
-        $generatorText = Get-Content -LiteralPath $generatorPath -Raw -Encoding UTF8
+        $generatorText = Get-TestGeneratorSourceText $generatorPath
         $helperText = Get-Content -LiteralPath $helperPath -Raw -Encoding UTF8
         Assert-TestContains $generatorText '$configRead = Read-FeishuLocalConfig $ConfigPath' "Generator no longer uses the shared ConfigPath reader."
         Assert-TestContains $helperText '$configRead = Read-FeishuLocalConfig $ConfigPath' "Helper no longer uses the shared ConfigPath reader."
@@ -1732,7 +1787,7 @@ try {
             $disposeProof.Dispose()
         }
 
-        $generatorSource = Get-Content -LiteralPath $generatorPath -Raw -Encoding UTF8
+        $generatorSource = Get-TestGeneratorSourceText $generatorPath
         $collectorOpenIndex = $generatorSource.IndexOf('$stream = Open-FeishuCommunicationReadStream $recordPath', [System.StringComparison]::Ordinal)
         $collectorRecheckIndex = $generatorSource.IndexOf('$postOpenTargetSafe = Test-FeishuRecordTargetSafety', [System.StringComparison]::Ordinal)
         $collectorReadIndex = $generatorSource.IndexOf('$streamRead = Read-FeishuCommunicationBytesFromStream $stream', [System.StringComparison]::Ordinal)
@@ -1805,7 +1860,7 @@ try {
         Assert-TestNotContains $statusText $outsidePath "HardLink rejection leaked the outside path into SourceStatus."
         Assert-TestNotContains $statusText $recordPath "HardLink rejection leaked the record path into SourceStatus."
 
-        $generatorSource = Get-Content -LiteralPath $generatorPath -Raw -Encoding UTF8
+        $generatorSource = Get-TestGeneratorSourceText $generatorPath
         Assert-TestContains $generatorSource '$stream = Open-FeishuCommunicationReadStream $recordPath' "Generator bypassed the shadowable collector-open seam."
         Assert-TestNotContains $generatorSource '[System.IO.File]::Open(' "Generator contains a direct collector file-open bypass."
         $generatorResult = Invoke-TestWindowsPowerShellFile `
@@ -2631,7 +2686,7 @@ try {
     }
 
     Invoke-TestCase "上标 DOS 设备名在 generator 与 collector 中零文件系统探测" {
-        $generatorSource = Get-Content -LiteralPath $generatorPath -Raw -Encoding UTF8
+        $generatorSource = Get-TestGeneratorSourceText $generatorPath
         Assert-TestContains $generatorSource '$configRead = Read-FeishuLocalConfig $ConfigPath' "Generator no longer uses the shared ConfigPath gate."
 
         $reservedNames = @('COM¹', 'COM²', 'COM³', 'LPT¹', 'LPT²', 'LPT³')
