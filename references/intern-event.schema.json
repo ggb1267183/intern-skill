@@ -1,0 +1,355 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://intern-skill.local/schemas/intern-event.schema.json",
+  "title": "InternEvent",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "eventId",
+    "eventKey",
+    "date",
+    "occurredAt",
+    "sourceType",
+    "sourceInstanceId",
+    "sourceRecordId",
+    "actor",
+    "category",
+    "artifactType",
+    "title",
+    "details",
+    "confidence",
+    "relevance",
+    "reportDisposition",
+    "validityState",
+    "dedupState",
+    "visibility",
+    "reasonCodes",
+    "evidenceRefs",
+    "lineage",
+    "contentSafety",
+    "legacyCompatibility"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "0.12"
+    },
+    "eventId": {
+      "$ref": "#/$defs/id"
+    },
+    "eventKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "date": {
+      "type": "string",
+      "format": "date"
+    },
+    "occurredAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "sourceType": {
+      "type": "string",
+      "enum": [
+        "git",
+        "codex",
+        "manual_notes",
+        "feishu_manual",
+        "feishu_communication",
+        "feishu_polling",
+        "feishu_event",
+        "github"
+      ]
+    },
+    "sourceInstanceId": {
+      "$ref": "#/$defs/id"
+    },
+    "sourceRecordId": {
+      "$ref": "#/$defs/id"
+    },
+    "actor": {
+      "type": "string",
+      "enum": [
+        "human",
+        "agent",
+        "system",
+        "unknown"
+      ]
+    },
+    "category": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "artifactType": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "details": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "confidence": {
+      "type": "string",
+      "enum": [
+        "high",
+        "medium",
+        "low",
+        "unknown"
+      ]
+    },
+    "relevance": {
+      "type": "string",
+      "enum": [
+        "high",
+        "medium",
+        "low",
+        "unknown"
+      ]
+    },
+    "reportDisposition": {
+      "type": "string",
+      "enum": [
+        "standard",
+        "communication",
+        "review_only"
+      ]
+    },
+    "validityState": {
+      "type": "string",
+      "enum": [
+        "current",
+        "withdrawn",
+        "superseded",
+        "excluded"
+      ]
+    },
+    "dedupState": {
+      "type": "string",
+      "enum": [
+        "unique",
+        "duplicate",
+        "collision"
+      ]
+    },
+    "visibility": {
+      "type": "string",
+      "enum": [
+        "eligible",
+        "review_only",
+        "excluded"
+      ]
+    },
+    "reasonCodes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "report_disposition_communication",
+          "report_disposition_review_only",
+          "exclude_keyword",
+          "low_relevance",
+          "include_keyword",
+          "high_relevance",
+          "no_include_match",
+          "exact_duplicate",
+          "dedup_key_collision",
+          "source_withdrawn",
+          "source_superseded",
+          "policy_blocked",
+          "legacy_compatibility"
+        ]
+      }
+    },
+    "evidenceRefs": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "evidenceId",
+          "kind",
+          "safeLocator",
+          "observedAt"
+        ],
+        "properties": {
+          "evidenceId": {
+            "$ref": "#/$defs/id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "source_record",
+              "commit",
+              "workspace_change",
+              "session",
+              "message_candidate",
+              "manual_note",
+              "test_result"
+            ]
+          },
+          "safeLocator": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    "lineage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "duplicateOfEventId": {
+          "$ref": "#/$defs/id"
+        },
+        "collisionGroupId": {
+          "$ref": "#/$defs/id"
+        },
+        "supersedesEventId": {
+          "$ref": "#/$defs/id"
+        },
+        "supersededByEventId": {
+          "$ref": "#/$defs/id"
+        },
+        "withdrawalRecordId": {
+          "$ref": "#/$defs/id"
+        }
+      }
+    },
+    "contentSafety": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sanitized",
+        "containsRawPrivateContent"
+      ],
+      "properties": {
+        "sanitized": {
+          "const": true
+        },
+        "containsRawPrivateContent": {
+          "const": false
+        }
+      }
+    },
+    "legacyCompatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "inputVersion",
+        "eventKeyPreserved",
+        "manualWorkflow"
+      ],
+      "properties": {
+        "inputVersion": {
+          "type": "string",
+          "enum": [
+            "v0.10",
+            "v0.11",
+            "v0.12"
+          ]
+        },
+        "eventKeyPreserved": {
+          "type": "boolean"
+        },
+        "manualWorkflow": {
+          "type": "string",
+          "enum": [
+            "not_applicable",
+            "manual_note",
+            "manual_communication"
+          ]
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "dedupState": {
+            "const": "duplicate"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "lineage": {
+            "required": [
+              "duplicateOfEventId"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "dedupState": {
+            "const": "collision"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "lineage": {
+            "required": [
+              "collisionGroupId"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "validityState": {
+            "const": "excluded"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "visibility": {
+            "const": "excluded"
+          },
+          "reasonCodes": {
+            "contains": {
+              "const": "exclude_keyword"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    }
+  }
+}

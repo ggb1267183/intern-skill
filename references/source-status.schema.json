@@ -1,0 +1,176 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://intern-skill.local/schemas/source-status.schema.json",
+  "title": "SourceStatus",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "sourceStatusId",
+    "sourceType",
+    "sourceInstanceId",
+    "configured",
+    "enabled",
+    "status",
+    "completeness",
+    "recordsObserved",
+    "recordsAccepted",
+    "recordsRejected",
+    "recordsWithdrawn",
+    "cutoffMetadataId",
+    "safeErrorCode",
+    "observedAt"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "0.12"
+    },
+    "sourceStatusId": {
+      "$ref": "#/$defs/id"
+    },
+    "sourceType": {
+      "type": "string",
+      "enum": [
+        "git",
+        "codex",
+        "manual_notes",
+        "feishu_manual",
+        "feishu_communication",
+        "feishu_polling",
+        "feishu_event",
+        "github"
+      ]
+    },
+    "sourceInstanceId": {
+      "$ref": "#/$defs/id"
+    },
+    "configured": {
+      "type": "boolean"
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "disabled",
+        "not_configured",
+        "policy_blocked",
+        "unavailable",
+        "read_failed",
+        "partial",
+        "truncated",
+        "unverifiable",
+        "empty",
+        "ok"
+      ]
+    },
+    "completeness": {
+      "type": "string",
+      "enum": [
+        "not_attempted",
+        "complete",
+        "partial",
+        "unverifiable"
+      ]
+    },
+    "recordsObserved": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "recordsAccepted": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "recordsRejected": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "recordsWithdrawn": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "cutoffMetadataId": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "safeErrorCode": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "observedAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "empty"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "configured": {
+            "const": true
+          },
+          "enabled": {
+            "const": true
+          },
+          "completeness": {
+            "const": "complete"
+          },
+          "recordsObserved": {
+            "const": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "enum": [
+              "disabled",
+              "not_configured",
+              "policy_blocked"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "completeness": {
+            "const": "not_attempted"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    }
+  }
+}

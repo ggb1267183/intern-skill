@@ -1,0 +1,184 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://intern-skill.local/schemas/cutoff-metadata.schema.json",
+  "title": "CutoffMetadata",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "cutoffMetadataId",
+    "sourceStatusId",
+    "windowStart",
+    "windowEnd",
+    "isComplete",
+    "wasTruncated",
+    "cutoffKind",
+    "configuredLimit",
+    "lastObservedCursor",
+    "coverageStart",
+    "watermark",
+    "unverifiableScopes",
+    "reasonCode"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "0.12"
+    },
+    "cutoffMetadataId": {
+      "$ref": "#/$defs/id"
+    },
+    "sourceStatusId": {
+      "$ref": "#/$defs/id"
+    },
+    "windowStart": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "windowEnd": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "isComplete": {
+      "type": "boolean"
+    },
+    "wasTruncated": {
+      "type": "boolean"
+    },
+    "cutoffKind": {
+      "type": "string",
+      "enum": [
+        "none",
+        "time_window",
+        "item_limit",
+        "line_limit",
+        "byte_limit",
+        "page_limit",
+        "runtime_limit",
+        "coverage_start",
+        "watermark",
+        "unknown"
+      ]
+    },
+    "configuredLimit": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "lastObservedCursor": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 256
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "coverageStart": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "watermark": {
+      "anyOf": [
+        {
+          "type": "string",
+          "maxLength": 256
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "unverifiableScopes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "history_before_coverage_start",
+          "realtime_edits",
+          "old_topic_replies",
+          "withdrawal_completeness",
+          "source_defined_unknown"
+        ]
+      }
+    },
+    "reasonCode": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "wasTruncated": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "properties": {
+            "cutoffKind": {
+              "const": "none"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "isComplete": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "wasTruncated": {
+            "const": false
+          },
+          "cutoffKind": {
+            "const": "none"
+          },
+          "unverifiableScopes": {
+            "maxItems": 0
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    }
+  }
+}

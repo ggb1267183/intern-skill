@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://intern-skill.local/schemas/evaluation-policy.schema.json",
+  "title": "EvaluationPolicy",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "policyId",
+    "policyVersion",
+    "filterPrecedence",
+    "outcomeClasses",
+    "modelCandidateMaximumClaim",
+    "automaticCrossSourceMerge",
+    "titleSimilarityCanMerge",
+    "currentEventAttributionCardinality",
+    "preserveLegacyEventKey",
+    "allFeishuDisabledMarkdown",
+    "allFeishuDisabledAudit"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "0.12"
+    },
+    "policyId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "policyVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32
+    },
+    "filterPrecedence": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "prefixItems": [
+        {
+          "const": "report_disposition"
+        },
+        {
+          "const": "exclude_keyword"
+        },
+        {
+          "const": "low_relevance"
+        },
+        {
+          "const": "include_or_high_relevance"
+        },
+        {
+          "const": "default_review"
+        }
+      ],
+      "items": false
+    },
+    "outcomeClasses": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "completed",
+          "progress",
+          "problem_discovered",
+          "blocked",
+          "evidence_only"
+        ]
+      },
+      "contains": {
+        "const": "completed"
+      }
+    },
+    "modelCandidateMaximumClaim": {
+      "const": "evidence_only"
+    },
+    "automaticCrossSourceMerge": {
+      "const": false
+    },
+    "titleSimilarityCanMerge": {
+      "const": false
+    },
+    "currentEventAttributionCardinality": {
+      "const": "exactly_one"
+    },
+    "preserveLegacyEventKey": {
+      "const": true
+    },
+    "allFeishuDisabledMarkdown": {
+      "const": "hide_zero_value_noise"
+    },
+    "allFeishuDisabledAudit": {
+      "const": "record_each_source_disabled"
+    }
+  }
+}
