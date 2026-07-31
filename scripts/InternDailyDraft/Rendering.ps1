@@ -99,7 +99,7 @@ function Add-SourceStatusSection {
 
 # v0.12 rendering is side-effect free. It returns the audit model, canonical
 # JSON, or Markdown text; Invoke.ps1 owns the two validated file writes. This
-# integration candidate does not claim cross-file transaction atomicity.
+# The v0.12 runtime does not claim cross-file transaction atomicity.
 
 function New-InternAuditModel {
     param(

@@ -45,20 +45,20 @@
 
 任何必需项失败时不得声明通过，不得提供可用于创建工作树的 `SEAM_COMMIT`。
 
-## 当前本地集成候选结果
+## v0.12.0 本地发布验收结果
 
-2026-07-31 的 `feature/v0.12-integration` 未提交工作树已完成以下本地门禁：
+2026-07-31 的 `feature/v0.12-integration` 候选提交 `0e1c9c4dcde3646f37808930da4aa6f65dc1c44b` 已完成以下本地门禁：
 
 - 22 个 PowerShell runner 与 1 个 Node runner 共 330 项检查通过，失败 0。专项结果包括 seam characterization 11、主回归 47、手工沟通 31、只读采集 45、reliability 18、tail/recent/workspace 3、event/workstream/rendering 15、evaluation 37、integration 5、生产 CLI 10、严格布尔 5、跨次账本/故障注入/并发 7、独立三代修订链 1、匿名历史 7、Node bridge 7；其余 OAuth、凭据、调度、事件设置/状态/worker/draft 与本地进程 E2E 全部通过。
 - 匿名历史格式评估五类 outcome 全覆盖，7 个匿名合成 case 精确匹配 7 个；语料 provenance 固定为 `synthetic-anonymized-contract-corpus`，不得称为真实历史或真实飞书验收。
 - Windows PowerShell AST 51/51 文件无语法错误；JSON 17/17 可解析；7 个 v0.12 schema 均声明 Draft 2020-12、严格顶层对象和 `additionalProperties=false`。
-- runtime manifest 为 `0.12.0`、`integration_candidate`、43 个无重复且全部存在的白名单文件；包含 `LICENSE` 与 audit-artifact 根 schema，不包含 tests、docs、examples、node_modules 或私有/生成路径。
+- runtime manifest 发布转换前为 `0.12.0`、`integration_candidate`；完整门禁通过后仅把发布元数据转换为 `released`。43 个无重复且全部存在的白名单文件包含 `LICENSE` 与 audit-artifact 根 schema，不包含 tests、docs、examples、node_modules 或私有/生成路径。
 - npm package dry-run 为 4 个文件，tests/docs/examples/private/generated 命中为 0；package、lockfile 根版本均为 `0.12.0`，SDK 仍精确固定为 `1.70.0`。
 - skill quick validation、agent YAML 严格校验、`git diff --check` 和 seam characterization 11/11 通过；runtime host 私有绝对路径、裸外部 ID、凭据字面量、异常栈残留均为 0，源码工作树内私有/生成路径为 0。
 - 全新上下文的独立前向复验分别覆盖公开 CLI 隐私/分类、同日三代 ledger 与 withheld、manifest/package/Node JSON 互操作；修复后最终三组均通过。公开 CLI 复验的 12 个精确敏感诱饵和 11 类不安全形态残留均为 0。
-- 分支仍为 `feature/v0.12-integration`，HEAD 仍精确等于 seam `357fdd6a3fa0c8d3a02e3a9bacad9741ce606bcf`，新增提交 0；所有 39 个本地变更文件均位于已声明的三个领域范围或集成负责人范围。
+- 候选提交由 seam `357fdd6a3fa0c8d3a02e3a9bacad9741ce606bcf` 形成，包含 39 个已审查文件；提交后工作树干净，并再次通过 reliability 18、生产 CLI 10、integration 5、跨次账本 7、独立三代修订链 1 和严格布尔 5。
 
-这些结果只说明当前本地源码工作树满足候选门禁，不授予 commit、push、发布、安装、真实飞书连接或计划任务权限。
+这些结果与本轮用户明确授权共同支持本地发布提交、`v0.12.0` 标签和 manifest 白名单安装；不授权远端 push、PR、真实飞书/DeepSeek 调用或计划任务变更。
 
 ## 人类稿与 audit 验收
 
@@ -73,8 +73,8 @@
 
 - 不扩大飞书长连接范围，不新增发送能力，不改变 scope、endpoint、OAuth、DPAPI、handoff、调度或桥接安全合同。
 - 不把本地合成 fixture 称为真实飞书验收。
-- 不 push、不创建 PR、不发布、不安装。
-- 完整集成验收及另行明确授权之前，不更新安装副本。
+- 不 push、不创建 PR、不运行真实飞书/DeepSeek 调用，也不改变计划任务。
+- 只有完整集成验收和明确安装授权同时成立时才更新安装副本；更新必须备份旧 manifest 文件并保留私有配置、凭据、state、sessions 和既有日报。
 
 ## 回滚与停止
 
@@ -83,4 +83,4 @@
 - R3 失败：回到 R2，不向后续工作树发布不完整契约。
 - 后续任一工作树越权或破坏公共行为：拒绝该提交，其他工作树不代为修改其范围。
 - 集成验收失败：停在最近的已通过提交并报告失败证据，不用安装副本或真实外部调用绕过。
-- 当前未提交候选的最小回滚是放弃独立 `feature/v0.12-integration` worktree 的未提交修改；执行任何 worktree 删除或分支删除前仍需用户另行明确授权。三个来源工作树和安装副本不参与该回滚。
+- 源码发布前的最小回滚点是候选提交 `0e1c9c4dcde3646f37808930da4aa6f65dc1c44b`；安装回滚使用安装时在 `%LOCALAPPDATA%\intern-skill\release-backups` 下创建的 v0.11 manifest 文件备份。执行 worktree/分支删除或远端操作仍需另行明确授权。

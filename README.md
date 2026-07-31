@@ -4,8 +4,8 @@ AI-assisted engineering workflow memory and internship daily log generator.
 
 ## Release Status
 
-- Current repository integration candidate: v0.12.0 (2026-07-31)
-- Current released version: v0.11.0 (2026-07-15); the v0.12.0 candidate has not been installed, pushed, or published. Each action requires separate authorization.
+- Current released version: v0.12.0 (2026-07-31)
+- Previous released version: v0.11.0 (2026-07-15). Installation, skill discovery, remote push, scheduled-task state, and tenant authorization remain environment-specific and must be verified separately.
 - The v0.10.0 self-authored, already-sanitized manual communication workflow remains backward compatible.
 - Installation, skill discovery, schedule registration, and tenant authorization are environment-specific states and must be verified separately in each environment.
 
@@ -103,9 +103,9 @@ Licensed under the MIT License.
 
 ## Installation / 使用方式
 
-v0.12.0 is a local integration candidate; v0.11.0 remains the current released version. Installation and skill discovery remain separate, environment-specific operations; verify both in the target environment instead of inferring them from the repository version.
+v0.12.0 is the current released version. Installation and skill discovery remain separate, environment-specific operations; verify both in the target environment instead of inferring them from the repository version.
 
-For a separately approved v0.12.0 installation or update, use `references/runtime-manifest.json` as the single source of truth. Its `integration_candidate` status is not installation authorization. It includes the existing collector runtime, the six daily-draft modules, the seven v0.12 schemas including the audit-artifact root schema, `LICENSE`, `package.json`, the generated lockfile, the official SDK event bridge, event settings/state/worker modules, and the event initializer/receiver. Build dependencies only during a separately authorized installation with `npm ci --ignore-scripts --no-audit --no-fund`; the lockfile must continue to match the exact dependency pin and must never be hand-authored or fabricated.
+For an approved v0.12.0 installation or update, use the released `references/runtime-manifest.json` as the single source of truth. It includes the existing collector runtime, the six daily-draft modules, the seven v0.12 schemas including the audit-artifact root schema, `LICENSE`, `package.json`, the generated lockfile, the official SDK event bridge, event settings/state/worker modules, and the event initializer/receiver. Build dependencies only during a separately authorized installation with `npm ci --ignore-scripts --no-audit --no-fund`; the lockfile must continue to match the exact dependency pin and must never be hand-authored or fabricated.
 
 Preserve any existing private `references/config.local.json`. Do not install `tests`, `docs`, `examples`, `README.md`, or `CHANGELOG.md` into the runtime skill directory. Installation remains a separate, explicit operation.
 

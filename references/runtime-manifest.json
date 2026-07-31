@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "targetVersion": "0.12.0",
-  "releaseStatus": "integration_candidate",
+  "releaseStatus": "released",
   "files": [
     "LICENSE",
     "SKILL.md",

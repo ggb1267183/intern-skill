@@ -2,7 +2,7 @@
 
 ## 状态与范围
 
-本目录最初冻结 v0.12 的 seam、数据边界和后续工作树所有权；当前集成工作树已经接通严格 schema、运行时 ledger、评价、唯一 Attribution、Markdown 和 audit JSON sidecar。状态仍是 `integration_candidate`；安装、推送和发布都需要另行授权。
+本目录最初冻结 v0.12 的 seam、数据边界和后续工作树所有权；当前发布已经接通严格 schema、运行时 ledger、评价、唯一 Attribution、Markdown 和 audit JSON sidecar。仓库状态是 `released`；安装、远端推送和环境激活仍是独立动作，必须分别授权并核验。
 
 v0.12 的首要目标是提高可靠性、可追踪性和评价准确性。扩大飞书长连接权限、事件类型、群范围、历史回补或发送能力不在首要目标内。
 

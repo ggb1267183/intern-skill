@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.12.0 integration candidate - 2026-07-31
+## v0.12.0 - 2026-07-31
 
 - Add immutable safe InternEvent occurrence tracking with canonical/duplicate/collision lineage, preserved excluded records, v0.10/v0.11 eventKey compatibility, and no title-similarity cross-source merge.
 - Add strict Workstream reference views and exactly one current primary Attribution per current event.
@@ -16,7 +16,7 @@
 - Resolve a configured Git application name such as `git` through the application command path and report unavailable commands with an explicit safe failure code instead of misdiagnosing the repository.
 - Apply a final persistence-boundary credential scrub for labelled secrets, Bearer/JWT values, cloud access-key IDs, common provider tokens, and private-key material; restrict sibling `archived_sessions` discovery to the standard `.codex\sessions` layout.
 - Preserve v0.10 manual notes and manual communication, v0.11 Feishu permission/credential/state boundaries, legacy summary/SourceStatus text, CLI parameters, generic failure text, and existing offline safety tests.
-- Add reliability, event/workstream/rendering, evaluation, integration, release-hardening, fault-injection, concurrency, and synthetic anonymized historical-format evaluations. This candidate does not expand Feishu coverage and is not installed or published.
+- Add reliability, event/workstream/rendering, evaluation, integration, release-hardening, fault-injection, concurrency, and synthetic anonymized historical-format evaluations. This release does not expand Feishu coverage.
 
 ## v0.11.0 - 2026-07-15
 

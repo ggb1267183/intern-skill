@@ -1,18 +1,18 @@
 ---
 name: intern-skill
-description: Draft concise internship-log drafts on Windows from configured local evidence with a traceable InternEvent ledger, explicit SourceStatus and CutoffMetadata, mutually exclusive outcome classes, a human-readable Markdown view, an audit JSON sidecar, and manual confirmation. The local v0.12.0 integration candidate preserves the v0.10.0 self-authored, already-sanitized manual workflow and the v0.11.0 default-off Feishu boundaries. Ordinary Feishu reading, searching, summarizing, or export requests remain out of scope; never access Feishu client caches, client storage, browser data, or UI scraping paths.
+description: Draft concise internship-log drafts on Windows from configured local evidence with a traceable InternEvent ledger, explicit SourceStatus and CutoffMetadata, mutually exclusive outcome classes, a human-readable Markdown view, an audit JSON sidecar, and manual confirmation. The v0.12.0 release preserves the v0.10.0 self-authored, already-sanitized manual workflow and the v0.11.0 default-off Feishu boundaries. Ordinary Feishu reading, searching, summarizing, or export requests remain out of scope; never access Feishu client caches, client storage, browser data, or UI scraping paths.
 ---
 
 # Intern Daily Log
 
-从已配置的本地证据生成可复核的实习日志草稿。当前源码工作树是 v0.12.0 本地集成候选（2026-07-31）；当前已发布版本仍为 v0.11.0（2026-07-15）。候选未安装、未推送、未发布；这些动作都需要另行授权。安装、技能发现、计划任务和租户授权仍是环境级状态，必须在目标环境分别核验，不能仅从版本号推断。
+从已配置的本地证据生成可复核的实习日志草稿。当前发布版本是 v0.12.0（2026-07-31），上一发布版本是 v0.11.0（2026-07-15）。安装、技能发现、远端推送、计划任务和租户授权仍是环境级状态，必须在目标环境分别核验，不能仅从版本号推断。
 
 ## 核心规则
 
 - Windows 优先，使用 PowerShell 和纯 Markdown；输出始终是待人工确认的草稿。
 - 只读取用户明确配置的本地 Codex 会话、Git 仓库、人工笔记和受控私有状态；不得扫描未配置项目。
 - v0.10.0 手工沟通路径继续只接受用户自行撰写且已脱敏的摘要。不得把聊天原文粘贴进 helper（辅助脚本）或 Manual Notes（人工笔记）。
-- v0.12.0 候选把每条安全来源 occurrence 转换为永久可追踪的 `InternEvent`；精确重复、碰撞、排除、撤回和替代只能改变 lineage/可见性，不能从 audit 删除原始事件。`Workstream` 只是 eventId 引用视图，不拥有事件正文。
+- v0.12.0 把每条安全来源 occurrence 转换为永久可追踪的 `InternEvent`；精确重复、碰撞、排除、撤回和替代只能改变 lineage/可见性，不能从 audit 删除原始事件。`Workstream` 只是 eventId 引用视图，不拥有事件正文。
 - 每个 current 事件必须恰有一个主 `Attribution`。`completed`、`progress`、`problem_discovered`、`blocked` 和 `evidence_only` 互斥；模型候选、自然语言完成表述和 Agent 自报测试通过都不能单独证明完成。
 - 主稿继续输出固定十个顶层章节；同目录新增无 BOM 严格 UTF-8 的 `intern-log-YYYY-MM-DD.audit.json`，只保存安全事件、lineage、Workstream 引用、Attribution、SourceStatus 和 CutoffMetadata；同日读取仍兼容旧 BOM audit。任何读取失败、截断、来源关闭或不可验证范围必须显式保留在 audit，不能伪装为零活动；人类稿必须区分本代 current-view 数量与含历史的 ledger 总量。
 - 生产入口只把受支持适配器生成并与事件证据引用绑定的结构化事实用于成果升级；当前只有 Git commit 可证明 `progress`。现有 Codex session 没有本技能能够独立验证的、版本化调用—结果 envelope，因此 payload 自报的测试类型、调用 ID 或退出码均不能证明 `completed`/`problem_discovered`。Git 工作区快照、Codex 工具结果、`task_complete`、模型文本、自然语言断言和自由文本 blocker 都只能是 `evidence_only`；当前入口没有受支持的结构化测试、blocker、部署、制品、验收或一般任务结果适配器。
@@ -28,7 +28,7 @@ description: Draft concise internship-log drafts on Windows from configured loca
 - 固定调度语义为 `18:00`、`Asia/Shanghai`、`same_day`（上海时区当天）。注册脚本默认只校验和预览；没有用户另行明确授权时不得使用 `-Apply` 创建系统计划任务。一次调度使用 256 位随机 `runId` 与随机 nonce 的 HMAC 一次性交接，绑定日期窗口、配置哈希、状态摘要、state 哈希、飞书 generation/实例、DeepSeek/HMAC 实例和两类声明；受控存储未被同一 Windows 用户篡改时，生成器原子消费交接并拒绝复制副本、运行中替换和并发错配。用户级目录不是抵御同用户恶意代码的不可变账本，不得声称无条件持久拒绝重放。不得通过公开状态覆盖参数传递信任结论。
 - v0.11.0 固定使用用户身份和 UAT（用户访问令牌）。实际群范围是“当前用户可见”与“应用/机器人获准读取”的交集；私聊必须在私有配置中显式绑定 `open_id` 与 `chat_id`，并逐项通过会话信息的 `chat_mode=p2p`、`p2p_target_id` 核验。凭据、声明和短时证明绑定稳定用户 ID、租户、应用、实际 scope、`deepseek_chat_completions`、精确模型以及随机 `credentialInstanceId`。强制换主体或 Key 会生成新实例并使旧声明失效；正常 UAT 刷新保留实例并只推进 generation（代际）。
 - 消息历史与模型数据政策使用独立、配置哈希绑定、最长 24 小时且 DPAPI 完整性保护的 `local_policy_assertion`（本地策略声明）；模型声明的 `assertionType=model_data_policy`。公开创建器记录 Windows SID 的 SHA-256 签发者、来源、签发时间、有效期和全部主体绑定；它不是外部批准或组织批准，不能把本机布尔值当作组织授权证明。
-- 当前候选没有可验证外部批准来源，所以不提供“组织批准导入器”；不得把本地声明创建器、配置布尔值或 DPAPI 完整性包装改称外部批准。若以后接入导入路径，必须先验证外部签名或等价可信来源。
+- 当前版本没有可验证外部批准来源，所以不提供“组织批准导入器”；不得把本地声明创建器、配置布尔值或 DPAPI 完整性包装改称外部批准。若以后接入导入路径，必须先验证外部签名或等价可信来源。
 - 预检在内存生成最长 10 分钟的随机 nonce（一次性随机数）证明，绑定配置、日期/时间窗、真实用户/租户/应用/scope、群/私聊范围、三类凭据实例和两类声明。证明不写盘、不进入命令行。`-Preflight` 和 `-NoPersist` 不读写状态且不加运行锁；持久运行先取得日期运行锁并在锁内读取/写入当前终态。第一次正文读取、模型能力探针、每次模型提交和最终状态写入前都用新的 UTC 时刻重读飞书、DeepSeek、HMAC 凭据和两类声明；任一实例/generation 轮换、过期或时钟回退都立即失败关闭。
 - v0.11.0 轮询采用功能优先、best-effort（尽力而为）：动态枚举当前授权用户可见群，私聊与群聊独立处理，单个群、话题、参与者或页面失败只降低对应来源和总状态，成功来源仍可进入草稿。普通群按日期窗口读取；话题根、旧回复和撤回完整性无法证明时标记 `topicWindowStatus=unverifiable`，不得声称完整。机器人未入群或权限不足只报告固定计数/状态，不泄露群 ID 或群名。事件长连接建立连续水位前，不得追溯声称历史完整。
 - 第二阶段事件接收同样默认关闭。只使用固定 `@larksuiteoapi/node-sdk@1.70.0`、长连接、`im.message.receive_v1` 与 `im.message.recalled_v1`；SDK 回调必须在三秒预算内只做有界内存入队，脱敏、DeepSeek 提取、严格校验与安全候选持久化均由后台 worker 完成。应用身份权限 `im:message.group_msg`、`im:message:readonly` 与五项用户 OAuth 轮询 scope 是两个独立合同，不能混合、替代或扩展。机器人能力、长连接、事件发布、管理员批准和目标群入群任一未满足时，只报告固定状态。
@@ -117,6 +117,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/Start-FeishuEventRec
 
 ## 范围边界
 
-v0.12.0 当前仅是本地集成候选；v0.11.0 仍是当前发布版本。候选保持 v0.10.0 本地手工沟通兼容合同，并且不扩大 v0.11.0 飞书轮询或长连接范围。它不包含任意飞书聊天浏览/搜索/导出、客户端取证、自动发布日报、GitHub 事件采集、周报、长期项目状态、标题相似度跨来源合并或模型生成最终日报叙事。
+v0.12.0 是当前发布版本。它保持 v0.10.0 本地手工沟通兼容合同，并且不扩大 v0.11.0 飞书轮询或长连接范围。它不包含任意飞书聊天浏览/搜索/导出、客户端取证、自动发布日报、GitHub 事件采集、周报、长期项目状态、标题相似度跨来源合并或模型生成最终日报叙事。
 
 v0.11.0 的发布验收已在一个受控环境中完成真实用户 OAuth、只读轮询、DeepSeek 处理和含安全工程候选的持久草稿验证；这不证明其他租户或安装环境具有相同授权。目标工程群的机器人入群未获管理员许可，因此事件接收保持关闭，只验证过官方 SDK 连接探针，未形成 `coverageStart` 或真实群事件水位。不得把该探针写成实时事件验收，也不得声称群历史、旧话题回复、撤回事件、此前历史或 gap 区间完整。
