@@ -71,11 +71,11 @@ Licensed under the MIT License.
 - Default-off, explicitly authorized official Feishu read-only polling with in-memory raw-message handling (v0.11.0)
 - Local pre-redaction, prompt-injection isolation, fixed no-tool DeepSeek Chat Completions JSON Object requests, strict local output rejection, DPAPI credentials, HMAC references, private idempotency state, and fixed SourceStatus counters (v0.11.0)
 - Independently gated, default-off official Feishu SDK long-connection receiver for `im.message.receive_v1` and `im.message.recalled_v1`, with fast enqueue, HMAC deduplication, recall tombstones, gap/watermark tracking, and coverage only from an established continuous connection (v0.11.0)
-- Safe InternEvent ledger that retains canonical, duplicate, collision, excluded, withdrawn, and superseded records in audit (v0.12.0 candidate)
-- Workstream reference views plus exactly one primary Attribution for every current event; no title-similarity cross-source merge (v0.12.0 candidate)
-- Mutually exclusive `completed`, `progress`, `problem_discovered`, `blocked`, and `evidence_only` outcomes with a hard model-evidence ceiling (v0.12.0 candidate)
-- Explicit SourceStatus and CutoffMetadata for disabled, unconfigured, failed, partial, truncated, and unverifiable inputs (v0.12.0 candidate)
-- Paired `intern-log-YYYY-MM-DD.md` and `intern-log-YYYY-MM-DD.audit.json` outputs, with Feishu-disabled noise suppressed only in the human view (v0.12.0 candidate)
+- Safe InternEvent ledger that retains canonical, duplicate, collision, excluded, withdrawn, and superseded records in audit (v0.12.0)
+- Workstream reference views plus exactly one primary Attribution for every current event; no title-similarity cross-source merge (v0.12.0)
+- Mutually exclusive `completed`, `progress`, `problem_discovered`, `blocked`, and `evidence_only` outcomes with a hard model-evidence ceiling (v0.12.0)
+- Explicit SourceStatus and CutoffMetadata for disabled, unconfigured, failed, partial, truncated, and unverifiable inputs (v0.12.0)
+- Paired `intern-log-YYYY-MM-DD.md` and `intern-log-YYYY-MM-DD.audit.json` outputs, with Feishu-disabled noise suppressed only in the human view (v0.12.0)
 
 ## v0.9 Behavior
 
