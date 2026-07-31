@@ -12,10 +12,14 @@
     "workstreamId",
     "isPrimary",
     "outcomeClass",
+    "primarySection",
     "decisionBasis",
     "confidence",
     "needsHumanReview",
     "reasonCode",
+    "actorKind",
+    "role",
+    "secondaryTags",
     "attributedAt"
   ],
   "properties": {
@@ -59,6 +63,19 @@
         "evidence_only"
       ]
     },
+    "primarySection": {
+      "type": "string",
+      "enum": [
+        "completed_work",
+        "progress",
+        "collaboration",
+        "problem",
+        "blocked",
+        "evidence_only",
+        "human_review",
+        "audit_only"
+      ]
+    },
     "decisionBasis": {
       "type": "string",
       "enum": [
@@ -85,6 +102,39 @@
       "maxLength": 64,
       "pattern": "^[a-z][a-z0-9_]*$"
     },
+    "actorKind": {
+      "type": "string",
+      "enum": [
+        "human",
+        "agent",
+        "system",
+        "unknown"
+      ]
+    },
+    "role": {
+      "type": "string",
+      "enum": [
+        "owner",
+        "contributor",
+        "reviewer",
+        "mentor",
+        "peer",
+        "observer",
+        "system",
+        "unknown"
+      ]
+    },
+    "secondaryTags": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z][a-z0-9_]*$"
+      }
+    },
     "attributedAt": {
       "type": "string",
       "format": "date-time"
@@ -97,7 +147,10 @@
           "state": {
             "const": "assigned"
           }
-        }
+        },
+        "required": [
+          "state"
+        ]
       },
       "then": {
         "properties": {
@@ -110,6 +163,25 @@
         "properties": {
           "workstreamId": {
             "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "primarySection": {
+            "const": "human_review"
+          }
+        },
+        "required": [
+          "primarySection"
+        ]
+      },
+      "then": {
+        "properties": {
+          "needsHumanReview": {
+            "const": true
           }
         }
       }

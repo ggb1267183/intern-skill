@@ -754,8 +754,9 @@ try {
 
     Invoke-TestCase "Codex 当日归档 session 全量采集" {
         $caseRoot = Join-Path $testRoot ("codex-archived-" + [guid]::NewGuid().ToString("N"))
-        $sessionsDirectory = Join-Path $caseRoot "sessions"
-        $archivedSessionsDirectory = Join-Path $caseRoot "archived_sessions"
+        $codexRoot = Join-Path $caseRoot ".codex"
+        $sessionsDirectory = Join-Path $codexRoot "sessions"
+        $archivedSessionsDirectory = Join-Path $codexRoot "archived_sessions"
         New-Item -ItemType Directory -Path $sessionsDirectory, $archivedSessionsDirectory -Force | Out-Null
 
         for ($index = 0; $index -lt 21; $index++) {
@@ -789,9 +790,10 @@ try {
 
     Invoke-TestCase "Codex 活动与归档目录中的同一 session 只采集一次" {
         $caseRoot = Join-Path $testRoot ("codex-archive-race-" + [guid]::NewGuid().ToString("N"))
-        $sessionsDirectory = Join-Path $caseRoot "sessions"
+        $codexRoot = Join-Path $caseRoot ".codex"
+        $sessionsDirectory = Join-Path $codexRoot "sessions"
         $datedSessionsDirectory = Join-Path $sessionsDirectory "2026\07\10"
-        $archivedSessionsDirectory = Join-Path $caseRoot "archived_sessions"
+        $archivedSessionsDirectory = Join-Path $codexRoot "archived_sessions"
         New-Item -ItemType Directory -Path $datedSessionsDirectory, $archivedSessionsDirectory -Force | Out-Null
 
         $sessionName = "rollout-2026-07-10T12-00-00-$([guid]::NewGuid().ToString()).jsonl"
@@ -1930,7 +1932,8 @@ try {
 
         $firstPath = [string](& $generatorPath -ConfigPath $reportConfigPath -Date $fixtureDate)
         $firstContent = Get-Content -LiteralPath $firstPath -Raw -Encoding UTF8
-        $firstBytes = [System.IO.File]::ReadAllBytes($firstPath)
+        $reportAuditPath = Join-Path $reportOutput "intern-log-$fixtureDate.audit.json"
+        $firstAudit = Get-Content -LiteralPath $reportAuditPath -Raw -Encoding UTF8 | ConvertFrom-Json
         $communicationSection = Get-TestMarkdownSection $firstContent "沟通与协作"
         $completedSection = Get-TestMarkdownSection $firstContent "今日完成工作"
         $problemSection = Get-TestMarkdownSection $firstContent "遇到的问题"
@@ -1958,8 +1961,14 @@ try {
 
         $secondPath = [string](& $generatorPath -ConfigPath $reportConfigPath -Date $fixtureDate)
         $secondContent = Get-Content -LiteralPath $secondPath -Raw -Encoding UTF8
-        $secondBytes = [System.IO.File]::ReadAllBytes($secondPath)
-        Assert-TestBytesEqual $firstBytes $secondBytes "Complete fixture output is not byte-for-byte deterministic."
+        $secondAudit = Get-Content -LiteralPath $reportAuditPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        $markerPattern = '\A<!-- intern-ledger-generation:gen:[0-9a-f]{32,64} -->\r?\n'
+        $firstHumanPayload = [regex]::Replace($firstContent, $markerPattern, "")
+        $secondHumanPayload = [regex]::Replace($secondContent, $markerPattern, "")
+        Assert-TestEqual $firstHumanPayload $secondHumanPayload "Complete fixture human payload is not deterministic."
+        Assert-TestTrue ([string]$firstAudit.generationId -cne [string]$secondAudit.generationId) "Same-date rerun reused a generation ID."
+        Assert-TestEqual ([string]$firstAudit.generationId) ([string]$secondAudit.previousGenerationId) "Same-date generation chain is broken."
+        Assert-TestEqual 1 @($secondAudit.generationHistory).Count "Same-date rerun did not retain the prior generation."
     }
 
     Invoke-TestCase "collector 严格 schema 枚举 ID 时间控制字符与敏感隐藏" {
@@ -3099,7 +3108,7 @@ try {
         New-Item -ItemType Directory -Path $mutationRoot -Force | Out-Null
         try {
             $encodingShadow = New-TestGeneratorShadow $mutationRoot "encoding-shadow" $repositoryRoot
-            Set-TestShadowMutation $encodingShadow.generator 'Set-Content -LiteralPath $draftPath -Value $lines -Encoding UTF8' 'Set-Content -LiteralPath $draftPath -Value $lines -Encoding Unicode'
+            Set-TestShadowMutation $encodingShadow.generator '$bytes = ConvertTo-InternV012ArtifactBytes -Text $Text -IncludeBom $IncludeBom' '$bytes = [Text.Encoding]::Unicode.GetBytes($Text)'
             $encodingFixtureRoot = Join-Path $mutationRoot "encoding-fixture"
             $encodingRecords = Join-Path $encodingFixtureRoot "records"
             $encodingOutput = Join-Path $encodingFixtureRoot "output"
@@ -3118,14 +3127,11 @@ try {
                 github = [ordered]@{ enabled = $false }
             })
             $encodingResult = Invoke-TestWindowsPowerShellFile -ScriptPath $encodingShadow.generator -Arguments @("-ConfigPath", $encodingConfigPath, "-Date", $fixtureDate)
-            Assert-TestEqual 0 $encodingResult.exitCode "The UTF-16 shadow generator did not run."
-            $encodingMutationCaught = $false
-            try {
-                [void](Read-TestStrictUtf8Markdown $encodingResult.standardOutput.Trim() $encodingSummary)
-            } catch {
-                $encodingMutationCaught = $true
-            }
-            Assert-TestTrue $encodingMutationCaught "The strict UTF-8 gate did not catch Set-Content -Encoding Unicode."
+            Assert-TestEqual 1 $encodingResult.exitCode "The durable writer accepted UTF-16 artifact bytes."
+            Assert-TestEqual 0 @(
+                Get-ChildItem -LiteralPath $encodingOutput -File -ErrorAction SilentlyContinue |
+                    Where-Object { $_.Name -like "intern-log-*" }
+            ).Count "The UTF-16 mutation left a published artifact."
 
             $outcomeShadow = New-TestGeneratorShadow $mutationRoot "outcome-shadow" $repositoryRoot
             Set-TestShadowMutation $outcomeShadow.generator '"pending" { return "沟通事项待跟进" }' '"pending" { return "沟通事项存在阻塞" }'

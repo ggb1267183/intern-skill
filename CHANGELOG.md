@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.12.0 integration candidate - 2026-07-31
+
+- Add immutable safe InternEvent occurrence tracking with canonical/duplicate/collision lineage, preserved excluded records, v0.10/v0.11 eventKey compatibility, and no title-similarity cross-source merge.
+- Add strict Workstream reference views and exactly one current primary Attribution per current event.
+- Separate `completed`, `progress`, `problem_discovered`, `blocked`, and `evidence_only`; linked verified evidence is required for completion, problems, and blockers, while model candidates remain capped at evidence-only.
+- Add per-source SourceStatus and one-to-one CutoffMetadata with explicit disabled, not-configured, failed, partial, truncated, and unverifiable states.
+- Generate a fixed-ten-section Markdown human view plus a strictly validated audit JSON sidecar; excluded and duplicate events remain in audit, and all-disabled Feishu details stay out of Markdown.
+- Persist same-date event and evidence-fact lineage across runs with generation IDs, prior-generation snapshots, a Markdown generation marker, and an exact UTF-8 artifact hash. Serialize concurrent generation, reject human-modified or corrupt prior pairs, and detect the non-transactional between-file replacement window.
+- Withhold prior-only events from the current human view to prevent stale replay, and preserve changed occurrences as deterministic superseding event revisions instead of overwriting old evidence.
+- Restrict production outcome upgrades to independently verifiable facts from supported adapters: Git commits yield progress, while Codex tool payloads, workspace snapshots, task-complete text, model/Agent claims, and free-text blockers remain evidence-only until a versioned call/result envelope can be verified.
+- Read bounded Codex JSONL as a rolling tail through EOF and implement `includeRecentDays` as candidate-file lookback while retaining target-date record filtering.
+- Enforce real JSON booleans for every production gate; missing properties alone receive defaults.
+- Write new audit JSON without a UTF-8 BOM for standard JSON consumers while retaining legacy-BOM read compatibility; distinguish current-view counts from current-and-historical ledger totals in the Markdown status.
+- Resolve a configured Git application name such as `git` through the application command path and report unavailable commands with an explicit safe failure code instead of misdiagnosing the repository.
+- Apply a final persistence-boundary credential scrub for labelled secrets, Bearer/JWT values, cloud access-key IDs, common provider tokens, and private-key material; restrict sibling `archived_sessions` discovery to the standard `.codex\sessions` layout.
+- Preserve v0.10 manual notes and manual communication, v0.11 Feishu permission/credential/state boundaries, legacy summary/SourceStatus text, CLI parameters, generic failure text, and existing offline safety tests.
+- Add reliability, event/workstream/rendering, evaluation, integration, release-hardening, fault-injection, concurrency, and synthetic anonymized historical-format evaluations. This candidate does not expand Feishu coverage and is not installed or published.
+
 ## v0.11.0 - 2026-07-15
 
 - Include same-day Codex conversations after they move from `sessions` to sibling `archived_sessions`, deduplicate the same rollout across both locations by session UUID, and allow `codex.maxSessions=0` to collect every matching session.

@@ -17,8 +17,15 @@
     "recordsAccepted",
     "recordsRejected",
     "recordsWithdrawn",
+    "openFailures",
+    "readFailures",
+    "decodeFailures",
+    "parseFailures",
+    "commandFailures",
+    "enumerationFailures",
+    "verificationFailures",
+    "safeFailureCodes",
     "cutoffMetadataId",
-    "safeErrorCode",
     "observedAt"
   ],
   "properties": {
@@ -75,43 +82,71 @@
       ]
     },
     "recordsObserved": {
-      "type": "integer",
-      "minimum": 0
+      "$ref": "#/$defs/count"
     },
     "recordsAccepted": {
-      "type": "integer",
-      "minimum": 0
+      "$ref": "#/$defs/count"
     },
     "recordsRejected": {
-      "type": "integer",
-      "minimum": 0
+      "$ref": "#/$defs/count"
     },
     "recordsWithdrawn": {
-      "type": "integer",
-      "minimum": 0
+      "$ref": "#/$defs/count"
+    },
+    "openFailures": {
+      "$ref": "#/$defs/count"
+    },
+    "readFailures": {
+      "$ref": "#/$defs/count"
+    },
+    "decodeFailures": {
+      "$ref": "#/$defs/count"
+    },
+    "parseFailures": {
+      "$ref": "#/$defs/count"
+    },
+    "commandFailures": {
+      "$ref": "#/$defs/count"
+    },
+    "enumerationFailures": {
+      "$ref": "#/$defs/count"
+    },
+    "verificationFailures": {
+      "$ref": "#/$defs/count"
+    },
+    "safeFailureCodes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "command_failed",
+          "coverage_gap",
+          "credential_unavailable",
+          "decode_failed",
+          "directory_missing",
+          "enumeration_failed",
+          "git_executable_unavailable",
+          "input_invalid",
+          "input_missing",
+          "json_parse_failed",
+          "limit_reached",
+          "not_git_repository",
+          "open_failed",
+          "policy_blocked",
+          "read_failed",
+          "repository_missing",
+          "settings_invalid",
+          "source_disabled",
+          "source_not_configured",
+          "state_unavailable",
+          "unknown_failure",
+          "verification_failed"
+        ]
+      }
     },
     "cutoffMetadataId": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/id"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "safeErrorCode": {
-      "anyOf": [
-        {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[a-z][a-z0-9_]*$"
-        },
-        {
-          "type": "null"
-        }
-      ]
+      "$ref": "#/$defs/id"
     },
     "observedAt": {
       "type": "string",
@@ -121,6 +156,9 @@
   "allOf": [
     {
       "if": {
+        "required": [
+          "status"
+        ],
         "properties": {
           "status": {
             "const": "empty"
@@ -138,26 +176,154 @@
           "completeness": {
             "const": "complete"
           },
-          "recordsObserved": {
+          "recordsAccepted": {
             "const": 0
+          },
+          "openFailures": {
+            "const": 0
+          },
+          "readFailures": {
+            "const": 0
+          },
+          "decodeFailures": {
+            "const": 0
+          },
+          "parseFailures": {
+            "const": 0
+          },
+          "commandFailures": {
+            "const": 0
+          },
+          "enumerationFailures": {
+            "const": 0
+          },
+          "verificationFailures": {
+            "const": 0
+          },
+          "safeFailureCodes": {
+            "maxItems": 0
           }
         }
       }
     },
     {
       "if": {
+        "required": [
+          "status"
+        ],
         "properties": {
           "status": {
-            "enum": [
-              "disabled",
-              "not_configured",
-              "policy_blocked"
-            ]
+            "const": "ok"
           }
         }
       },
       "then": {
         "properties": {
+          "configured": {
+            "const": true
+          },
+          "enabled": {
+            "const": true
+          },
+          "completeness": {
+            "const": "complete"
+          },
+          "recordsAccepted": {
+            "minimum": 1
+          },
+          "openFailures": {
+            "const": 0
+          },
+          "readFailures": {
+            "const": 0
+          },
+          "decodeFailures": {
+            "const": 0
+          },
+          "parseFailures": {
+            "const": 0
+          },
+          "commandFailures": {
+            "const": 0
+          },
+          "enumerationFailures": {
+            "const": 0
+          },
+          "verificationFailures": {
+            "const": 0
+          },
+          "safeFailureCodes": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "disabled"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "configured": {
+            "const": true
+          },
+          "enabled": {
+            "const": false
+          },
+          "completeness": {
+            "const": "not_attempted"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "not_configured"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "configured": {
+            "const": false
+          },
+          "completeness": {
+            "const": "not_attempted"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "policy_blocked"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "configured": {
+            "const": true
+          },
+          "enabled": {
+            "const": true
+          },
           "completeness": {
             "const": "not_attempted"
           }
@@ -166,6 +332,10 @@
     }
   ],
   "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
     "id": {
       "type": "string",
       "minLength": 1,

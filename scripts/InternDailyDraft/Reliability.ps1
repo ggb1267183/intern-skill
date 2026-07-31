@@ -1,9 +1,12 @@
 ﻿function New-SourceStatus {
-    [pscustomobject]@{
+    $sourceStatuses = New-Object System.Collections.Generic.List[object]
+    $cutoffMetadata = New-Object System.Collections.Generic.List[object]
+    $legacyStatus = [pscustomobject][ordered]@{
         codexSessionsScanned = 0
         codexSessionsIncluded = 0
         codexSessionsSkipped = 0
         codexRecordsIncluded = 0
+        codexStatus = "not_configured"
         gitRepositoriesConfigured = 0
         gitCommitsFound = 0
         gitWorkspaceChanges = 0
@@ -52,7 +55,812 @@
         eventsAfterDedup = 0
         duplicatesCollapsed = 0
         dedupKeyCollisions = 0
+        _reliabilitySourceStatuses = $sourceStatuses
+        _reliabilityCutoffMetadata = $cutoffMetadata
+        _reliabilityInstanceCounters = @{}
+        _reliabilityWindowStart = "1970-01-01T00:00:00.0000000+00:00"
+        _reliabilityWindowEnd = "1970-01-02T00:00:00.0000000+00:00"
     }
+    $legacyStatus | Add-Member -MemberType ScriptProperty -Name sourceStatuses -Value {
+        @(Get-SourceStatusRecords -SourceStatus $this)
+    }
+    $legacyStatus | Add-Member -MemberType ScriptProperty -Name cutoffMetadata -Value {
+        @(Get-CutoffMetadataRecords -SourceStatus $this)
+    }
+    return $legacyStatus
+}
+
+function ConvertTo-ReliabilityDateTimeString {
+    param([object]$Value)
+
+    if ($Value -is [DateTimeOffset]) {
+        return ([DateTimeOffset]$Value).ToUniversalTime().ToString(
+            "o",
+            [Globalization.CultureInfo]::InvariantCulture
+        )
+    }
+
+    $dateTime = [DateTime]$Value
+    if ($dateTime.Kind -eq [DateTimeKind]::Utc) {
+        return $dateTime.ToString("o", [Globalization.CultureInfo]::InvariantCulture)
+    }
+    $unspecified = [DateTime]::SpecifyKind($dateTime, [DateTimeKind]::Unspecified)
+    $offsetValue = New-Object DateTimeOffset($unspecified, [TimeSpan]::FromHours(8))
+    return $offsetValue.ToString("o", [Globalization.CultureInfo]::InvariantCulture)
+}
+
+function Get-ReliabilityDateWindow {
+    param([string]$Date)
+
+    $start = [DateTime]::MinValue
+    if (-not [DateTime]::TryParseExact(
+        $Date,
+        "yyyy-MM-dd",
+        [Globalization.CultureInfo]::InvariantCulture,
+        [Globalization.DateTimeStyles]::None,
+        [ref]$start
+    )) {
+        $start = [DateTime]::SpecifyKind([DateTime]"1970-01-01", [DateTimeKind]::Unspecified)
+    }
+    return [pscustomobject][ordered]@{
+        start = ConvertTo-ReliabilityDateTimeString $start
+        end = ConvertTo-ReliabilityDateTimeString $start.AddDays(1)
+    }
+}
+
+function Get-ReliabilitySafeWindow {
+    param(
+        [string]$WindowStart,
+        [string]$WindowEnd
+    )
+
+    $startValue = [DateTimeOffset]::MinValue
+    $endValue = [DateTimeOffset]::MinValue
+    $startValid = [DateTimeOffset]::TryParse(
+        [string]$WindowStart,
+        [Globalization.CultureInfo]::InvariantCulture,
+        [Globalization.DateTimeStyles]::RoundtripKind,
+        [ref]$startValue
+    )
+    if (-not $startValid) {
+        $startValue = [DateTimeOffset]::Parse(
+            "1970-01-01T00:00:00Z",
+            [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::RoundtripKind
+        )
+    }
+    $endValid = [DateTimeOffset]::TryParse(
+        [string]$WindowEnd,
+        [Globalization.CultureInfo]::InvariantCulture,
+        [Globalization.DateTimeStyles]::RoundtripKind,
+        [ref]$endValue
+    )
+    if (-not $endValid -or $endValue -le $startValue) {
+        $endValue = $startValue.AddDays(1)
+    }
+    return [pscustomobject][ordered]@{
+        start = $startValue.ToString(
+            "o",
+            [Globalization.CultureInfo]::InvariantCulture
+        )
+        end = $endValue.ToString(
+            "o",
+            [Globalization.CultureInfo]::InvariantCulture
+        )
+    }
+}
+
+function Get-ReliabilitySafeFailureCodes {
+    param([string[]]$Codes)
+
+    $allowed = @(
+        "command_failed",
+        "coverage_gap",
+        "credential_unavailable",
+        "decode_failed",
+        "directory_missing",
+        "enumeration_failed",
+        "git_executable_unavailable",
+        "input_invalid",
+        "input_missing",
+        "json_parse_failed",
+        "limit_reached",
+        "not_git_repository",
+        "open_failed",
+        "policy_blocked",
+        "read_failed",
+        "repository_missing",
+        "settings_invalid",
+        "source_disabled",
+        "source_not_configured",
+        "state_unavailable",
+        "unknown_failure",
+        "verification_failed"
+    )
+    $safe = New-Object System.Collections.Generic.List[string]
+    foreach ($code in @($Codes)) {
+        $normalized = [string]$code
+        if ($allowed -cnotcontains $normalized) {
+            $normalized = "unknown_failure"
+        }
+        if (-not $safe.Contains($normalized)) {
+            [void]$safe.Add($normalized)
+        }
+    }
+    return @($safe.ToArray() | Sort-Object)
+}
+
+function Get-ReliabilitySafeReasonCode {
+    param([string]$ReasonCode)
+
+    $allowed = @(
+        "complete",
+        "coverage_gap",
+        "disabled",
+        "limit_reached",
+        "not_configured",
+        "partial_failure",
+        "policy_blocked",
+        "read_failed",
+        "source_unavailable",
+        "unknown_failure",
+        "unverifiable_scope"
+    )
+    if ($allowed -ccontains [string]$ReasonCode) {
+        return [string]$ReasonCode
+    }
+    return "unknown_failure"
+}
+
+function New-CutoffMetadata {
+    param(
+        [string]$SourceStatusId,
+        [string]$WindowStart,
+        [string]$WindowEnd,
+        [bool]$IsComplete,
+        [bool]$WasTruncated = $false,
+        [string]$CutoffKind = "none",
+        [Nullable[int]]$ConfiguredLimit = $null,
+        [string]$LastObservedCursor = $null,
+        [string]$CoverageStart = $null,
+        [string]$Watermark = $null,
+        [string[]]$UnverifiableScopes = @(),
+        [string]$ReasonCode = "unknown_failure"
+    )
+
+    $safeWindow = Get-ReliabilitySafeWindow $WindowStart $WindowEnd
+    $safeSourceStatusId = [string]$SourceStatusId
+    $allowedSourceStatusIdPatterns = @(
+        "^source-status:codex:codex:(sessions|archived_sessions):[0-9]{14}$",
+        "^source-status:feishu_communication:feishu_communication:configured:[0-9]{14}$",
+        "^source-status:feishu_event:feishu_event:configured:[0-9]{14}$",
+        "^source-status:feishu_manual:feishu_manual:configured:[0-9]{14}$",
+        "^source-status:feishu_polling:feishu_polling:configured:[0-9]{14}$",
+        "^source-status:git:git:([1-9][0-9]*|configuration):[0-9]{14}$",
+        "^source-status:github:github:configured:[0-9]{14}$",
+        "^source-status:manual_notes:manual_notes:configured:[0-9]{14}$"
+    )
+    $sourceStatusIdAllowed = $false
+    foreach ($pattern in $allowedSourceStatusIdPatterns) {
+        if ([regex]::IsMatch($safeSourceStatusId, $pattern)) {
+            $sourceStatusIdAllowed = $true
+            break
+        }
+    }
+    if (-not $sourceStatusIdAllowed) {
+        $safeSourceStatusId = "source-status:manual_notes:manual_notes:configured:19700101000000"
+    }
+
+    $safeCursor = $null
+    if (@("limit_boundary_observed", "not_available", "window_end_observed") -ccontains
+        [string]$LastObservedCursor) {
+        $safeCursor = [string]$LastObservedCursor
+    }
+
+    $safeCoverageStart = $null
+    $coverageValue = [DateTimeOffset]::MinValue
+    if (-not [string]::IsNullOrWhiteSpace([string]$CoverageStart) -and
+        [DateTimeOffset]::TryParse(
+            [string]$CoverageStart,
+            [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::RoundtripKind,
+            [ref]$coverageValue
+        )) {
+        $safeCoverageStart = $coverageValue.ToUniversalTime().ToString(
+            "o",
+            [Globalization.CultureInfo]::InvariantCulture
+        )
+    }
+
+    $safeWatermark = $null
+    $watermarkValue = [DateTimeOffset]::MinValue
+    if (-not [string]::IsNullOrWhiteSpace([string]$Watermark) -and
+        [DateTimeOffset]::TryParse(
+            [string]$Watermark,
+            [Globalization.CultureInfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::RoundtripKind,
+            [ref]$watermarkValue
+        )) {
+        $safeWatermark = $watermarkValue.ToUniversalTime().ToString(
+            "o",
+            [Globalization.CultureInfo]::InvariantCulture
+        )
+    }
+
+    $allowedScopes = @(
+        "history_before_coverage_start",
+        "old_topic_replies",
+        "realtime_edits",
+        "source_defined_unknown",
+        "withdrawal_completeness"
+    )
+    $safeScopes = @(
+        @($UnverifiableScopes) |
+            Where-Object { $allowedScopes -ccontains [string]$_ } |
+            ForEach-Object { [string]$_ } |
+            Sort-Object -Unique
+    )
+    $allowedKinds = @(
+        "byte_limit",
+        "coverage_start",
+        "item_limit",
+        "line_limit",
+        "multiple_limits",
+        "none",
+        "page_limit",
+        "runtime_limit",
+        "time_window",
+        "unknown",
+        "watermark"
+    )
+    $safeKind = [string]$CutoffKind
+    if ($allowedKinds -cnotcontains $safeKind) {
+        $safeKind = "unknown"
+    }
+    if ($safeKind -in @(
+        "byte_limit",
+        "item_limit",
+        "line_limit",
+        "multiple_limits",
+        "page_limit",
+        "runtime_limit",
+        "time_window"
+    )) {
+        $WasTruncated = $true
+    }
+    if ($WasTruncated -and $safeKind -ceq "none") {
+        $safeKind = "unknown"
+    }
+    if ($IsComplete) {
+        $WasTruncated = $false
+        $safeKind = "none"
+        $ConfiguredLimit = $null
+        $safeCursor = "window_end_observed"
+        $safeScopes = @()
+    }
+    $safeReasonCode = Get-ReliabilitySafeReasonCode $ReasonCode
+    if ($IsComplete) {
+        $safeReasonCode = "complete"
+    } elseif ($WasTruncated) {
+        $safeReasonCode = "limit_reached"
+    }
+
+    $cutoffId = $safeSourceStatusId -replace "^source-status:", "cutoff:"
+    return [pscustomobject][ordered]@{
+        schemaVersion = "0.12"
+        cutoffMetadataId = $cutoffId
+        sourceStatusId = $safeSourceStatusId
+        windowStart = [string]$safeWindow.start
+        windowEnd = [string]$safeWindow.end
+        isComplete = [bool]$IsComplete
+        wasTruncated = [bool]$WasTruncated
+        cutoffKind = $safeKind
+        configuredLimit = $ConfiguredLimit
+        lastObservedCursor = $safeCursor
+        coverageStart = $safeCoverageStart
+        watermark = $safeWatermark
+        unverifiableScopes = $safeScopes
+        reasonCode = $safeReasonCode
+    }
+}
+
+function New-SourceStatusRecord {
+    param(
+        [string]$SourceType,
+        [string]$SourceInstanceId,
+        [bool]$Configured,
+        [bool]$Enabled,
+        [string]$Status,
+        [string]$Completeness,
+        [int]$RecordsObserved = 0,
+        [int]$RecordsAccepted = 0,
+        [int]$RecordsRejected = 0,
+        [int]$RecordsWithdrawn = 0,
+        [int]$OpenFailures = 0,
+        [int]$ReadFailures = 0,
+        [int]$DecodeFailures = 0,
+        [int]$ParseFailures = 0,
+        [int]$CommandFailures = 0,
+        [int]$EnumerationFailures = 0,
+        [int]$VerificationFailures = 0,
+        [string[]]$SafeFailureCodes = @(),
+        [string]$WindowStart,
+        [string]$WindowEnd,
+        [bool]$IsComplete,
+        [bool]$WasTruncated = $false,
+        [string]$CutoffKind = "none",
+        [Nullable[int]]$ConfiguredLimit = $null,
+        [string]$LastObservedCursor = $null,
+        [string]$CoverageStart = $null,
+        [string]$Watermark = $null,
+        [string[]]$UnverifiableScopes = @(),
+        [string]$ReasonCode = "unknown_failure"
+    )
+
+    $allowedSourceTypes = @(
+        "codex",
+        "feishu_communication",
+        "feishu_event",
+        "feishu_manual",
+        "feishu_polling",
+        "git",
+        "github",
+        "manual_notes"
+    )
+    if ($allowedSourceTypes -cnotcontains [string]$SourceType) {
+        throw "Reliability source type is not supported."
+    }
+    $allowedStatuses = @(
+        "disabled",
+        "empty",
+        "not_configured",
+        "ok",
+        "partial",
+        "policy_blocked",
+        "read_failed",
+        "truncated",
+        "unavailable",
+        "unverifiable"
+    )
+    if ($allowedStatuses -cnotcontains [string]$Status) {
+        throw "Reliability source status is not supported."
+    }
+    $allowedCompleteness = @("complete", "not_attempted", "partial", "unverifiable")
+    if ($allowedCompleteness -cnotcontains [string]$Completeness) {
+        throw "Reliability completeness is not supported."
+    }
+    $failureTotal =
+        [Math]::Max(0, [int]$OpenFailures) +
+        [Math]::Max(0, [int]$ReadFailures) +
+        [Math]::Max(0, [int]$DecodeFailures) +
+        [Math]::Max(0, [int]$ParseFailures) +
+        [Math]::Max(0, [int]$CommandFailures) +
+        [Math]::Max(0, [int]$EnumerationFailures) +
+        [Math]::Max(0, [int]$VerificationFailures)
+    if ($Status -ceq "empty" -and (
+        -not $Configured -or
+        -not $Enabled -or
+        $Completeness -cne "complete" -or
+        $RecordsAccepted -ne 0 -or
+        $failureTotal -ne 0 -or
+        @($SafeFailureCodes).Count -ne 0 -or
+        $WasTruncated -or
+        @($UnverifiableScopes).Count -ne 0 -or
+        -not $IsComplete
+    )) {
+        throw "Invalid empty SourceStatus."
+    }
+    if ($Status -ceq "ok" -and (
+        -not $Configured -or
+        -not $Enabled -or
+        $Completeness -cne "complete" -or
+        $RecordsAccepted -lt 1 -or
+        $failureTotal -ne 0 -or
+        @($SafeFailureCodes).Count -ne 0 -or
+        $WasTruncated -or
+        @($UnverifiableScopes).Count -ne 0 -or
+        -not $IsComplete
+    )) {
+        throw "Invalid ok SourceStatus."
+    }
+    if ($Status -in @("disabled", "not_configured", "policy_blocked") -and
+        $Completeness -cne "not_attempted") {
+        throw "Invalid not-attempted SourceStatus."
+    }
+
+    $requestedInstanceId = [string]$SourceInstanceId
+    $safeInstanceId = switch ($SourceType) {
+        "codex" {
+            if ($requestedInstanceId -in @("codex:sessions", "codex:archived_sessions")) {
+                $requestedInstanceId
+            } else {
+                "codex:sessions"
+            }
+        }
+        "git" {
+            if ($requestedInstanceId -match "^git:([1-9][0-9]*|configuration)$") {
+                $requestedInstanceId
+            } else {
+                "git:1"
+            }
+        }
+        "manual_notes" { "manual_notes:configured" }
+        "feishu_manual" { "feishu_manual:configured" }
+        "feishu_communication" { "feishu_communication:configured" }
+        "feishu_polling" { "feishu_polling:configured" }
+        "feishu_event" { "feishu_event:configured" }
+        "github" { "github:configured" }
+    }
+    $safeWindow = Get-ReliabilitySafeWindow $WindowStart $WindowEnd
+    $windowKey = ([string]$safeWindow.start -replace "[^0-9]", "")
+    if ($windowKey.Length -gt 14) {
+        $windowKey = $windowKey.Substring(0, 14)
+    }
+    if ([string]::IsNullOrWhiteSpace($windowKey)) {
+        $windowKey = "19700101000000"
+    }
+    $sourceStatusId = "source-status:${SourceType}:${safeInstanceId}:$windowKey"
+    $cutoff = New-CutoffMetadata `
+        -SourceStatusId $sourceStatusId `
+        -WindowStart ([string]$safeWindow.start) `
+        -WindowEnd ([string]$safeWindow.end) `
+        -IsComplete $IsComplete `
+        -WasTruncated $WasTruncated `
+        -CutoffKind $CutoffKind `
+        -ConfiguredLimit $ConfiguredLimit `
+        -LastObservedCursor $LastObservedCursor `
+        -CoverageStart $CoverageStart `
+        -Watermark $Watermark `
+        -UnverifiableScopes $UnverifiableScopes `
+        -ReasonCode $ReasonCode
+
+    $record = [pscustomobject][ordered]@{
+        schemaVersion = "0.12"
+        sourceStatusId = $sourceStatusId
+        sourceType = [string]$SourceType
+        sourceInstanceId = $safeInstanceId
+        configured = [bool]$Configured
+        enabled = [bool]$Enabled
+        status = [string]$Status
+        completeness = [string]$Completeness
+        recordsObserved = [Math]::Max(0, [int]$RecordsObserved)
+        recordsAccepted = [Math]::Max(0, [int]$RecordsAccepted)
+        recordsRejected = [Math]::Max(0, [int]$RecordsRejected)
+        recordsWithdrawn = [Math]::Max(0, [int]$RecordsWithdrawn)
+        openFailures = [Math]::Max(0, [int]$OpenFailures)
+        readFailures = [Math]::Max(0, [int]$ReadFailures)
+        decodeFailures = [Math]::Max(0, [int]$DecodeFailures)
+        parseFailures = [Math]::Max(0, [int]$ParseFailures)
+        commandFailures = [Math]::Max(0, [int]$CommandFailures)
+        enumerationFailures = [Math]::Max(0, [int]$EnumerationFailures)
+        verificationFailures = [Math]::Max(0, [int]$VerificationFailures)
+        safeFailureCodes = @(Get-ReliabilitySafeFailureCodes $SafeFailureCodes)
+        cutoffMetadataId = [string]$cutoff.cutoffMetadataId
+        observedAt = [string]$safeWindow.end
+    }
+    return [pscustomobject][ordered]@{
+        status = $record
+        cutoff = $cutoff
+    }
+}
+
+function Set-ReliabilityDateWindow {
+    param(
+        [object]$SourceStatus,
+        [object]$WindowStart,
+        [object]$WindowEnd
+    )
+
+    if ($null -eq $SourceStatus) {
+        return
+    }
+    $SourceStatus._reliabilityWindowStart = ConvertTo-ReliabilityDateTimeString $WindowStart
+    $SourceStatus._reliabilityWindowEnd = ConvertTo-ReliabilityDateTimeString $WindowEnd
+}
+
+function Get-ReliabilityNextInstanceId {
+    param(
+        [object]$SourceStatus,
+        [string]$SourceType
+    )
+
+    $current = 0
+    if ($SourceStatus._reliabilityInstanceCounters.ContainsKey($SourceType)) {
+        $current = [int]$SourceStatus._reliabilityInstanceCounters[$SourceType]
+    }
+    $current++
+    $SourceStatus._reliabilityInstanceCounters[$SourceType] = $current
+    return "${SourceType}:$current"
+}
+
+function Set-ReliabilitySourceResult {
+    param(
+        [object]$SourceStatus,
+        [object]$Result
+    )
+
+    if ($null -eq $SourceStatus -or $null -eq $Result) {
+        return
+    }
+
+    $statusIndex = -1
+    $previousSourceStatusId = ""
+    for ($index = 0; $index -lt $SourceStatus._reliabilitySourceStatuses.Count; $index++) {
+        if ([string]$SourceStatus._reliabilitySourceStatuses[$index].sourceType -ceq
+            [string]$Result.status.sourceType -and
+            [string]$SourceStatus._reliabilitySourceStatuses[$index].sourceInstanceId -ceq
+            [string]$Result.status.sourceInstanceId) {
+            $statusIndex = $index
+            $previousSourceStatusId = [string]$SourceStatus._reliabilitySourceStatuses[$index].sourceStatusId
+            break
+        }
+    }
+    if ($statusIndex -ge 0) {
+        $SourceStatus._reliabilitySourceStatuses[$statusIndex] = $Result.status
+    } else {
+        [void]$SourceStatus._reliabilitySourceStatuses.Add($Result.status)
+    }
+
+    $cutoffIndex = -1
+    for ($index = 0; $index -lt $SourceStatus._reliabilityCutoffMetadata.Count; $index++) {
+        if ([string]$SourceStatus._reliabilityCutoffMetadata[$index].cutoffMetadataId -ceq
+            [string]$Result.cutoff.cutoffMetadataId -or
+            (-not [string]::IsNullOrWhiteSpace($previousSourceStatusId) -and
+             [string]$SourceStatus._reliabilityCutoffMetadata[$index].sourceStatusId -ceq
+             $previousSourceStatusId)) {
+            $cutoffIndex = $index
+            break
+        }
+    }
+    if ($cutoffIndex -ge 0) {
+        $SourceStatus._reliabilityCutoffMetadata[$cutoffIndex] = $Result.cutoff
+    } else {
+        [void]$SourceStatus._reliabilityCutoffMetadata.Add($Result.cutoff)
+    }
+}
+
+function Test-ReliabilitySourceInstanceExists {
+    param(
+        [object]$SourceStatus,
+        [string]$SourceInstanceId
+    )
+
+    foreach ($record in @($SourceStatus._reliabilitySourceStatuses.ToArray())) {
+        if ([string]$record.sourceInstanceId -ceq $SourceInstanceId) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function ConvertFrom-LegacyReliabilityStatus {
+    param(
+        [string]$LegacyStatus,
+        [int]$RecordsObserved = 0,
+        [int]$RecordsAccepted = 0,
+        [int]$RecordsRejected = 0
+    )
+
+    $status = [string]$LegacyStatus
+    if ($status.StartsWith("unavailable:", [StringComparison]::Ordinal)) {
+        return [pscustomobject]@{
+            configured = $true
+            enabled = $true
+            status = "unavailable"
+            completeness = "not_attempted"
+            reasonCode = "source_unavailable"
+            safeFailureCodes = @("command_failed")
+        }
+    }
+    switch ($status) {
+        "disabled" {
+            return [pscustomobject]@{
+                configured = $true; enabled = $false; status = "disabled"
+                completeness = "not_attempted"; reasonCode = "disabled"
+                safeFailureCodes = @("source_disabled")
+            }
+        }
+        { $_ -in @("not_configured", "missing", "misconfigured") } {
+            return [pscustomobject]@{
+                configured = $false; enabled = $false; status = "not_configured"
+                completeness = "not_attempted"; reasonCode = "not_configured"
+                safeFailureCodes = @("source_not_configured")
+            }
+        }
+        { $_ -in @("policy_blocked", "policy_unconfirmed") } {
+            return [pscustomobject]@{
+                configured = $true; enabled = $true; status = "policy_blocked"
+                completeness = "not_attempted"; reasonCode = "policy_blocked"
+                safeFailureCodes = @("policy_blocked")
+            }
+        }
+        { $_ -in @("loaded", "no_messages", "enabled") } {
+            $resolved = if ($RecordsAccepted -eq 0) { "empty" } else { "ok" }
+            return [pscustomobject]@{
+                configured = $true; enabled = $true; status = $resolved
+                completeness = "complete"; reasonCode = "complete"
+                safeFailureCodes = @()
+            }
+        }
+        "partial" {
+            return [pscustomobject]@{
+                configured = $true; enabled = $true; status = "partial"
+                completeness = "partial"; reasonCode = "partial_failure"
+                safeFailureCodes = @("verification_failed")
+            }
+        }
+        { $_ -in @(
+            "credential_or_state_unavailable",
+            "invalid_input",
+            "invalid_model_output",
+            "invalid_state",
+            "missing_input",
+            "missing_state",
+            "read_error"
+        ) } {
+            $resolved = if ($RecordsAccepted -gt 0) { "partial" } else { "read_failed" }
+            $reason = if ($resolved -eq "partial") { "partial_failure" } else { "read_failed" }
+            return [pscustomobject]@{
+                configured = $true; enabled = $true; status = $resolved
+                completeness = "partial"; reasonCode = $reason
+                safeFailureCodes = @("read_failed")
+            }
+        }
+        default {
+            return [pscustomobject]@{
+                configured = $true; enabled = $true; status = "unverifiable"
+                completeness = "unverifiable"; reasonCode = "unverifiable_scope"
+                safeFailureCodes = @("verification_failed")
+            }
+        }
+    }
+}
+
+function Set-LegacyReliabilitySourceResult {
+    param(
+        [object]$SourceStatus,
+        [string]$SourceType,
+        [string]$SourceInstanceId,
+        [string]$LegacyStatus,
+        [int]$RecordsObserved = 0,
+        [int]$RecordsAccepted = 0,
+        [int]$RecordsRejected = 0,
+        [int]$RecordsWithdrawn = 0,
+        [string]$CoverageStart = $null,
+        [string]$Watermark = $null,
+        [string[]]$UnverifiableScopes = @()
+    )
+
+    $mapping = ConvertFrom-LegacyReliabilityStatus `
+        -LegacyStatus $LegacyStatus `
+        -RecordsObserved $RecordsObserved `
+        -RecordsAccepted $RecordsAccepted `
+        -RecordsRejected $RecordsRejected
+    $unverifiableScopeCount = 0
+    foreach ($scope in @($UnverifiableScopes)) {
+        $unverifiableScopeCount++
+    }
+    if ($unverifiableScopeCount -gt 0 -and
+        [string]$mapping.completeness -ceq "complete") {
+        $mapping = [pscustomobject]@{
+            configured = $true
+            enabled = $true
+            status = "unverifiable"
+            completeness = "unverifiable"
+            reasonCode = "unverifiable_scope"
+            safeFailureCodes = @("verification_failed")
+        }
+    }
+    $isComplete = ([string]$mapping.completeness -ceq "complete")
+    $result = New-SourceStatusRecord `
+        -SourceType $SourceType `
+        -SourceInstanceId $SourceInstanceId `
+        -Configured ([bool]$mapping.configured) `
+        -Enabled ([bool]$mapping.enabled) `
+        -Status ([string]$mapping.status) `
+        -Completeness ([string]$mapping.completeness) `
+        -RecordsObserved $RecordsObserved `
+        -RecordsAccepted $RecordsAccepted `
+        -RecordsRejected $RecordsRejected `
+        -RecordsWithdrawn $RecordsWithdrawn `
+        -SafeFailureCodes @($mapping.safeFailureCodes) `
+        -WindowStart ([string]$SourceStatus._reliabilityWindowStart) `
+        -WindowEnd ([string]$SourceStatus._reliabilityWindowEnd) `
+        -IsComplete $isComplete `
+        -CoverageStart $CoverageStart `
+        -Watermark $Watermark `
+        -UnverifiableScopes $UnverifiableScopes `
+        -ReasonCode ([string]$mapping.reasonCode)
+    Set-ReliabilitySourceResult $SourceStatus $result
+}
+
+function Sync-LegacyReliabilitySources {
+    param([object]$SourceStatus)
+
+    if ($null -eq $SourceStatus) {
+        return
+    }
+    Set-LegacyReliabilitySourceResult `
+        -SourceStatus $SourceStatus `
+        -SourceType "feishu_communication" `
+        -SourceInstanceId "feishu_communication:configured" `
+        -LegacyStatus ([string]$SourceStatus.feishuCommunicationStatus) `
+        -RecordsObserved ([int]$SourceStatus.feishuCommunicationRecordsRead) `
+        -RecordsAccepted ([int]$SourceStatus.feishuCommunicationRecordsAccepted) `
+        -RecordsRejected ([int]$SourceStatus.feishuCommunicationRecordsRejected)
+    Set-LegacyReliabilitySourceResult `
+        -SourceStatus $SourceStatus `
+        -SourceType "feishu_polling" `
+        -SourceInstanceId "feishu_polling:configured" `
+        -LegacyStatus ([string]$SourceStatus.feishuReadOnlyCollectionStatus) `
+        -RecordsObserved ([int]$SourceStatus.messagesFetched) `
+        -RecordsAccepted ([int]$SourceStatus.candidatesReturned) `
+        -RecordsRejected ([int]$SourceStatus.candidatesRejected) `
+        -RecordsWithdrawn ([int]$SourceStatus.messagesWithdrawn) `
+        -UnverifiableScopes $(if ([string]$SourceStatus.topicWindowStatus -ceq "unverifiable") {
+            @("old_topic_replies", "withdrawal_completeness")
+        } else {
+            @()
+        })
+    Set-LegacyReliabilitySourceResult `
+        -SourceStatus $SourceStatus `
+        -SourceType "feishu_event" `
+        -SourceInstanceId "feishu_event:configured" `
+        -LegacyStatus ([string]$SourceStatus.feishuEventReceiverStatus) `
+        -RecordsObserved ([int]$SourceStatus.feishuEventMessagesActive) `
+        -RecordsAccepted ([int]$SourceStatus.feishuEventCandidatesAccepted) `
+        -RecordsRejected ([int]$SourceStatus.feishuEventCandidatesRejected) `
+        -RecordsWithdrawn ([int]$SourceStatus.feishuEventCandidatesWithdrawn) `
+        -CoverageStart ([string]$SourceStatus.feishuEventCoverageStart) `
+        -Watermark ([string]$SourceStatus.feishuEventWatermark) `
+        -UnverifiableScopes $(
+            $eventScopes = New-Object System.Collections.Generic.List[string]
+            if ([string]$SourceStatus.feishuEventReceiverStatus -notin @("disabled", "misconfigured")) {
+                [void]$eventScopes.Add("history_before_coverage_start")
+                [void]$eventScopes.Add("realtime_edits")
+            }
+            if ([bool]$SourceStatus.feishuEventHadGap) {
+                [void]$eventScopes.Add("withdrawal_completeness")
+            }
+            @($eventScopes.ToArray())
+        )
+    Set-LegacyReliabilitySourceResult `
+        -SourceStatus $SourceStatus `
+        -SourceType "github" `
+        -SourceInstanceId "github:configured" `
+        -LegacyStatus ([string]$SourceStatus.githubStatus)
+    $gitRecords = @(
+        $SourceStatus._reliabilitySourceStatuses.ToArray() |
+            Where-Object { [string]$_.sourceType -ceq "git" }
+    )
+    if ($gitRecords.Count -eq 0 -and
+        [string]$SourceStatus.gitStatus -ceq "no repositories configured") {
+        Set-LegacyReliabilitySourceResult `
+            -SourceStatus $SourceStatus `
+            -SourceType "git" `
+            -SourceInstanceId "git:configuration" `
+            -LegacyStatus "not_configured"
+    }
+}
+
+function Get-SourceStatusRecords {
+    param([object]$SourceStatus)
+
+    Sync-LegacyReliabilitySources $SourceStatus
+    return @(
+        $SourceStatus._reliabilitySourceStatuses.ToArray() |
+            Sort-Object -Property sourceType, sourceInstanceId, sourceStatusId
+    )
+}
+
+function Get-CutoffMetadataRecords {
+    param([object]$SourceStatus)
+
+    Sync-LegacyReliabilitySources $SourceStatus
+    return @(
+        $SourceStatus._reliabilityCutoffMetadata.ToArray() |
+            Sort-Object -Property sourceStatusId, cutoffMetadataId
+    )
 }
 
 function Get-GitRepositoryPath {
@@ -97,6 +905,100 @@ function Get-GitStatusChangedFiles {
     return @($files.ToArray())
 }
 
+function Invoke-ReliabilityGitCommand {
+    param(
+        [string]$Executable,
+        [string[]]$Arguments
+    )
+
+    $previousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = @(& $Executable @Arguments 2>$null)
+        $exitCode = $LASTEXITCODE
+    } catch {
+        $output = @()
+        $exitCode = -1
+    } finally {
+        $ErrorActionPreference = $previousErrorActionPreference
+    }
+    return [pscustomobject][ordered]@{
+        exitCode = [int]$exitCode
+        output = @($output | ForEach-Object { [string]$_ })
+    }
+}
+
+function Update-ReliabilityLegacyGitStatus {
+    param([object]$SourceStatus)
+
+    if ($null -eq $SourceStatus) {
+        return
+    }
+    $records = @(
+        $SourceStatus._reliabilitySourceStatuses.ToArray() |
+            Where-Object { [string]$_.sourceType -ceq "git" }
+    )
+    if ($records.Count -eq 0) {
+        return
+    }
+    $successful = @($records | Where-Object { [string]$_.status -in @("empty", "ok") }).Count
+    $failed = @($records | Where-Object { [string]$_.status -notin @("empty", "ok") }).Count
+    if ($successful -gt 0 -and $failed -gt 0) {
+        $SourceStatus.gitStatus = "partial"
+    } elseif ($failed -eq 0) {
+        $SourceStatus.gitStatus = "ok"
+    } elseif (@($records | Where-Object { [string]$_.status -eq "not_configured" }).Count -eq $records.Count) {
+        $SourceStatus.gitStatus = "no repositories configured"
+    } elseif (@($records | Where-Object { [string]$_.status -eq "disabled" }).Count -eq $records.Count) {
+        $SourceStatus.gitStatus = "disabled"
+    } elseif (@($records | Where-Object { [string]$_.status -eq "unavailable" }).Count -eq $records.Count) {
+        $SourceStatus.gitStatus = "unavailable"
+    } else {
+        $SourceStatus.gitStatus = "read_failed"
+    }
+}
+
+function Set-GitReliabilityResult {
+    param(
+        [object]$SourceStatus,
+        [string]$SourceInstanceId,
+        [bool]$Configured,
+        [bool]$Enabled,
+        [string]$Status,
+        [string]$Completeness,
+        [int]$RecordsObserved = 0,
+        [int]$RecordsAccepted = 0,
+        [int]$RecordsRejected = 0,
+        [int]$CommandFailures = 0,
+        [int]$VerificationFailures = 0,
+        [string[]]$SafeFailureCodes = @(),
+        [string]$ReasonCode
+    )
+
+    if ($null -eq $SourceStatus) {
+        return
+    }
+    $result = New-SourceStatusRecord `
+        -SourceType "git" `
+        -SourceInstanceId $SourceInstanceId `
+        -Configured $Configured `
+        -Enabled $Enabled `
+        -Status $Status `
+        -Completeness $Completeness `
+        -RecordsObserved $RecordsObserved `
+        -RecordsAccepted $RecordsAccepted `
+        -RecordsRejected $RecordsRejected `
+        -CommandFailures $CommandFailures `
+        -VerificationFailures $VerificationFailures `
+        -SafeFailureCodes $SafeFailureCodes `
+        -WindowStart ([string]$SourceStatus._reliabilityWindowStart) `
+        -WindowEnd ([string]$SourceStatus._reliabilityWindowEnd) `
+        -IsComplete ($Completeness -ceq "complete") `
+        -ReasonCode $ReasonCode
+    Set-ReliabilitySourceResult $SourceStatus $result
+    Update-ReliabilityLegacyGitStatus $SourceStatus
+}
+
 function Get-GitEvents {
     param(
         [object]$RepositoryPath,
@@ -106,46 +1008,154 @@ function Get-GitEvents {
         [object]$SourceStatus = $null
     )
 
-    $configuredRepoPath = Get-GitRepositoryPath $RepositoryPath
-    $repo = ConvertTo-AbsolutePath $configuredRepoPath
-    $repoName = Split-Path -Leaf $repo
     $result = New-Object System.Collections.Generic.List[object]
+    $sourceInstanceId = if ($null -ne $SourceStatus) {
+        Get-ReliabilityNextInstanceId $SourceStatus "git"
+    } else {
+        "git:1"
+    }
+    if ($null -ne $SourceStatus) {
+        Set-ReliabilityDateWindow $SourceStatus $StartTime $EndTime
+    }
 
-    if (-not (Test-Path -LiteralPath $repo -PathType Container)) {
-        if ($null -ne $SourceStatus) {
-            $SourceStatus.gitStatus = "unavailable: repository not found"
-        }
+    if ($null -eq $RepositoryPath) {
+        Set-GitReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -SourceInstanceId $sourceInstanceId `
+            -Configured $false `
+            -Enabled $false `
+            -Status "not_configured" `
+            -Completeness "not_attempted" `
+            -SafeFailureCodes @("source_not_configured") `
+            -ReasonCode "not_configured"
         return $result
     }
 
-    $gitDir = Join-Path $repo ".git"
-    if (-not (Test-Path -LiteralPath $gitDir)) {
-        if ($null -ne $SourceStatus) {
-            $SourceStatus.gitStatus = "unavailable: not a Git repository"
-        }
+    if ($RepositoryPath -isnot [string] -and
+        $RepositoryPath.PSObject.Properties.Name -contains "enabled" -and
+        -not (Get-ConfigBool $RepositoryPath "enabled" $true)) {
+        Set-GitReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -SourceInstanceId $sourceInstanceId `
+            -Configured $true `
+            -Enabled $false `
+            -Status "disabled" `
+            -Completeness "not_attempted" `
+            -SafeFailureCodes @("source_disabled") `
+            -ReasonCode "disabled"
+        return $result
+    }
+
+    $configuredRepoPath = Get-GitRepositoryPath $RepositoryPath
+    if ([string]::IsNullOrWhiteSpace([string]$configuredRepoPath)) {
+        Set-GitReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -SourceInstanceId $sourceInstanceId `
+            -Configured $false `
+            -Enabled $false `
+            -Status "not_configured" `
+            -Completeness "not_attempted" `
+            -SafeFailureCodes @("source_not_configured") `
+            -ReasonCode "not_configured"
+        return $result
+    }
+
+    try {
+        $repo = ConvertTo-AbsolutePath $configuredRepoPath
+    } catch {
+        Set-GitReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -SourceInstanceId $sourceInstanceId `
+            -Configured $false `
+            -Enabled $true `
+            -Status "not_configured" `
+            -Completeness "not_attempted" `
+            -SafeFailureCodes @("source_not_configured") `
+            -ReasonCode "not_configured"
+        return $result
+    }
+    $repoName = Split-Path -Leaf $repo
+
+    if (-not (Test-Path -LiteralPath $repo -PathType Container)) {
+        Set-GitReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -SourceInstanceId $sourceInstanceId `
+            -Configured $true `
+            -Enabled $true `
+            -Status "unavailable" `
+            -Completeness "not_attempted" `
+            -SafeFailureCodes @("repository_missing") `
+            -ReasonCode "source_unavailable"
         return $result
     }
 
     if (-not $script:GitExecutable) {
-        if ($null -ne $SourceStatus) {
-            $SourceStatus.gitStatus = "unavailable: Git executable not found"
-        }
+        Set-GitReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -SourceInstanceId $sourceInstanceId `
+            -Configured $true `
+            -Enabled $true `
+            -Status "unavailable" `
+            -Completeness "not_attempted" `
+            -SafeFailureCodes @("git_executable_unavailable") `
+            -ReasonCode "source_unavailable"
         return $result
     }
 
     $since = $StartTime.ToString("yyyy-MM-ddTHH:mm:ss")
     $until = $EndTime.ToString("yyyy-MM-ddTHH:mm:ss")
-    $previousErrorActionPreference = $ErrorActionPreference
-    $ErrorActionPreference = "Continue"
-    try {
-        $branch = (& $script:GitExecutable -C $repo branch --show-current 2>$null)
-        $status = @(& $script:GitExecutable -C $repo status --short 2>$null)
-        $diffFiles = @(& $script:GitExecutable -C $repo diff --name-only 2>$null)
-        $cachedDiffFiles = @(& $script:GitExecutable -C $repo diff --cached --name-only 2>$null)
-        $log = @(& $script:GitExecutable -C $repo log "--since=$since" "--until=$until" "--date=iso-strict" "--pretty=format:__INTERN_COMMIT__%H%x09%h%x09%cd%x09%s" --name-only 2>$null)
-    } finally {
-        $ErrorActionPreference = $previousErrorActionPreference
+    $verifyResult = Invoke-ReliabilityGitCommand `
+        -Executable $script:GitExecutable `
+        -Arguments @("-C", $repo, "rev-parse", "--is-inside-work-tree")
+    if ($verifyResult.exitCode -ne 0 -or
+        @($verifyResult.output | Where-Object { $_ -ceq "true" }).Count -eq 0) {
+        Set-GitReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -SourceInstanceId $sourceInstanceId `
+            -Configured $true `
+            -Enabled $true `
+            -Status "read_failed" `
+            -Completeness "partial" `
+            -CommandFailures 1 `
+            -VerificationFailures 1 `
+            -SafeFailureCodes @("not_git_repository") `
+            -ReasonCode "read_failed"
+        return $result
     }
+
+    $branchResult = Invoke-ReliabilityGitCommand `
+        -Executable $script:GitExecutable `
+        -Arguments @("-C", $repo, "branch", "--show-current")
+    $statusResult = Invoke-ReliabilityGitCommand `
+        -Executable $script:GitExecutable `
+        -Arguments @("-C", $repo, "status", "--short")
+    $diffResult = Invoke-ReliabilityGitCommand `
+        -Executable $script:GitExecutable `
+        -Arguments @("-C", $repo, "diff", "--name-only")
+    $cachedDiffResult = Invoke-ReliabilityGitCommand `
+        -Executable $script:GitExecutable `
+        -Arguments @("-C", $repo, "diff", "--cached", "--name-only")
+    $logResult = Invoke-ReliabilityGitCommand `
+        -Executable $script:GitExecutable `
+        -Arguments @(
+            "-C", $repo, "log", "--since=$since", "--until=$until", "--date=iso-strict",
+            "--pretty=format:__INTERN_COMMIT__%H%x09%h%x09%cd%x09%s", "--name-only"
+        )
+
+    $commandResults = @(
+        $branchResult,
+        $statusResult,
+        $diffResult,
+        $cachedDiffResult,
+        $logResult
+    )
+    $commandFailures = @($commandResults | Where-Object { $_.exitCode -ne 0 }).Count
+    $successfulCommands = $commandResults.Count - $commandFailures
+    $branch = if ($branchResult.exitCode -eq 0) { @($branchResult.output) | Select-Object -First 1 } else { "" }
+    $status = if ($statusResult.exitCode -eq 0) { @($statusResult.output) } else { @() }
+    $diffFiles = if ($diffResult.exitCode -eq 0) { @($diffResult.output) } else { @() }
+    $cachedDiffFiles = if ($cachedDiffResult.exitCode -eq 0) { @($cachedDiffResult.output) } else { @() }
+    $log = if ($logResult.exitCode -eq 0) { @($logResult.output) } else { @() }
 
     $evidence = "Repository: $repo"
     if ($branch) {
@@ -166,7 +1176,6 @@ function Get-GitEvents {
         $workspaceFiles = @($allWorkspaceFiles.ToArray())
         if ($workspaceFiles.Count -gt 0) {
             $collectedTime = Get-Date
-            $collectedAt = $collectedTime.ToString("yyyy-MM-ddTHH:mm:ssK")
             $collectedDate = $collectedTime.ToString("yyyy-MM-dd")
             $workspaceInclude = ($collectedDate -eq $Date)
             $workspaceNeedsReview = -not $workspaceInclude
@@ -186,8 +1195,8 @@ function Get-GitEvents {
                     $fileText = "$fileText, ... and $($files.Count - 14) more"
                 }
                 $title = Get-ActivityTitle "working tree $repoName $fileText" $files $artifactType $true 50
-                $details = "Repository: $repoName`nBranch: $branch`nWorkspace changed files ($($files.Count)): $fileText`nCollected at: $collectedAt`nNote: $workspaceNote"
-                $workspaceEvidence = "$evidence`nEvidence: git status and git diff --name-only`nCollected at: $collectedAt"
+                $details = "Repository: $repoName`nBranch: $branch`nWorkspace changed files ($($files.Count)): $fileText`nCollected date: $collectedDate`nNote: $workspaceNote"
+                $workspaceEvidence = "$evidence`nEvidence: git status and git diff --name-only`nCollected date: $collectedDate"
                 $category = Get-EventCategory "$title`n$fileText"
                 $relevance = Get-EventRelevance "$title`n$details" $artifactType
                 $workspaceFileIdentity = (@($files | ForEach-Object { ConvertTo-DedupIdentity $_ } | Sort-Object) -join "`n")
@@ -270,6 +1279,35 @@ function Get-GitEvents {
             }
         }
     }
+
+    $resolvedStatus = "ok"
+    $completeness = "complete"
+    $reasonCode = "complete"
+    $safeFailureCodes = @()
+    if ($commandFailures -gt 0) {
+        $completeness = "partial"
+        $reasonCode = if ($result.Count -gt 0 -or $successfulCommands -gt 0) {
+            "partial_failure"
+        } else {
+            "read_failed"
+        }
+        $resolvedStatus = if ($reasonCode -ceq "partial_failure") { "partial" } else { "read_failed" }
+        $safeFailureCodes = @("command_failed")
+    } elseif ($result.Count -eq 0) {
+        $resolvedStatus = "empty"
+    }
+    Set-GitReliabilityResult `
+        -SourceStatus $SourceStatus `
+        -SourceInstanceId $sourceInstanceId `
+        -Configured $true `
+        -Enabled $true `
+        -Status $resolvedStatus `
+        -Completeness $completeness `
+        -RecordsObserved $result.Count `
+        -RecordsAccepted $result.Count `
+        -CommandFailures $commandFailures `
+        -SafeFailureCodes $safeFailureCodes `
+        -ReasonCode $reasonCode
     return $result
 }
 
@@ -286,6 +1324,175 @@ function Get-CodexSessionFileIdentity {
     return [System.IO.Path]::GetFullPath($File.FullName)
 }
 
+function Read-ReliabilityUtf8Lines {
+    param(
+        [string]$Path,
+        [int]$LineLimit = 0
+    )
+
+    $lines = New-Object System.Collections.Generic.List[string]
+    $stream = $null
+    $reader = $null
+    $openFailures = 0
+    $readFailures = 0
+    $decodeFailures = 0
+    $reachedEnd = $false
+    $physicalLineCount = 0
+    try {
+        $stream = New-Object System.IO.FileStream(
+            $Path,
+            [System.IO.FileMode]::Open,
+            [System.IO.FileAccess]::Read,
+            ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete)
+        )
+    } catch {
+        $openFailures = 1
+    }
+
+    if ($null -ne $stream) {
+        try {
+            $encoding = New-Object System.Text.UTF8Encoding($false, $true)
+            $reader = New-Object System.IO.StreamReader($stream, $encoding, $false, 4096, $true)
+            while ($true) {
+                $line = $reader.ReadLine()
+                if ($null -eq $line) {
+                    $reachedEnd = $true
+                    break
+                }
+                if ($physicalLineCount -eq 0 -and $line.Length -gt 0 -and $line[0] -eq [char]0xFEFF) {
+                    $line = $line.Substring(1)
+                }
+                $physicalLineCount++
+                [void]$lines.Add($line)
+                if ($LineLimit -gt 0 -and $lines.Count -gt $LineLimit) {
+                    $lines.RemoveAt(0)
+                }
+            }
+        } catch [System.Text.DecoderFallbackException] {
+            $decodeFailures = 1
+        } catch {
+            $readFailures = 1
+        } finally {
+            if ($null -ne $reader) {
+                $reader.Dispose()
+            }
+            $stream.Dispose()
+        }
+    }
+
+    $wasTruncated = ($LineLimit -gt 0 -and $physicalLineCount -gt $LineLimit)
+    $selectedLines = @($lines.ToArray())
+    return [pscustomobject][ordered]@{
+        lines = $selectedLines
+        openFailures = $openFailures
+        readFailures = $readFailures
+        decodeFailures = $decodeFailures
+        reachedEnd = $reachedEnd
+        wasTruncated = $wasTruncated
+    }
+}
+
+function Get-ReliabilityCodexStructuredTestFact {
+    param([object]$Record)
+
+    # The local session format currently has no versioned, authenticated
+    # call/result envelope that this skill can independently verify. In
+    # particular, payload-level resultKind/exitCode fields can be forged or
+    # detached from the command that allegedly produced them. Retain such
+    # records only as low-trust session context; they must not create a
+    # verified fact until a real envelope adapter can prove the top-level
+    # record type, matching call identity, recognized test command, and
+    # tool-owned exit status.
+    return $null
+}
+
+function Update-ReliabilityLegacyCodexStatus {
+    param([object]$SourceStatus)
+
+    if ($null -eq $SourceStatus) {
+        return
+    }
+    $records = @(
+        $SourceStatus._reliabilitySourceStatuses.ToArray() |
+            Where-Object { [string]$_.sourceType -ceq "codex" }
+    )
+    if ($records.Count -eq 0) {
+        return
+    }
+    $successful = @($records | Where-Object { [string]$_.status -in @("empty", "ok") }).Count
+    $limited = @($records | Where-Object { [string]$_.status -eq "truncated" }).Count
+    $failed = $records.Count - $successful - $limited
+    if (($successful + $limited) -gt 0 -and $failed -gt 0) {
+        $SourceStatus.codexStatus = "partial"
+    } elseif ($failed -gt 0) {
+        $SourceStatus.codexStatus = if ($records.Count -eq 1) {
+            [string]$records[0].status
+        } else {
+            "partial"
+        }
+    } elseif ($limited -gt 0) {
+        $SourceStatus.codexStatus = "truncated"
+    } elseif (@($records | Where-Object { [string]$_.status -eq "ok" }).Count -gt 0) {
+        $SourceStatus.codexStatus = "ok"
+    } else {
+        $SourceStatus.codexStatus = "empty"
+    }
+}
+
+function Set-CodexReliabilityResult {
+    param(
+        [object]$SourceStatus,
+        [string]$SourceInstanceId,
+        [bool]$Configured,
+        [bool]$Enabled,
+        [string]$Status,
+        [string]$Completeness,
+        [int]$RecordsObserved = 0,
+        [int]$RecordsAccepted = 0,
+        [int]$RecordsRejected = 0,
+        [int]$OpenFailures = 0,
+        [int]$ReadFailures = 0,
+        [int]$DecodeFailures = 0,
+        [int]$ParseFailures = 0,
+        [int]$EnumerationFailures = 0,
+        [string[]]$SafeFailureCodes = @(),
+        [bool]$WasTruncated = $false,
+        [string]$CutoffKind = "none",
+        [Nullable[int]]$ConfiguredLimit = $null,
+        [string]$ReasonCode
+    )
+
+    if ($null -eq $SourceStatus) {
+        return
+    }
+    $result = New-SourceStatusRecord `
+        -SourceType "codex" `
+        -SourceInstanceId $SourceInstanceId `
+        -Configured $Configured `
+        -Enabled $Enabled `
+        -Status $Status `
+        -Completeness $Completeness `
+        -RecordsObserved $RecordsObserved `
+        -RecordsAccepted $RecordsAccepted `
+        -RecordsRejected $RecordsRejected `
+        -OpenFailures $OpenFailures `
+        -ReadFailures $ReadFailures `
+        -DecodeFailures $DecodeFailures `
+        -ParseFailures $ParseFailures `
+        -EnumerationFailures $EnumerationFailures `
+        -SafeFailureCodes $SafeFailureCodes `
+        -WindowStart ([string]$SourceStatus._reliabilityWindowStart) `
+        -WindowEnd ([string]$SourceStatus._reliabilityWindowEnd) `
+        -IsComplete ($Completeness -ceq "complete") `
+        -WasTruncated $WasTruncated `
+        -CutoffKind $CutoffKind `
+        -ConfiguredLimit $ConfiguredLimit `
+        -LastObservedCursor $(if ($WasTruncated) { "limit_boundary_observed" } else { $null }) `
+        -ReasonCode $ReasonCode
+    Set-ReliabilitySourceResult $SourceStatus $result
+    Update-ReliabilityLegacyCodexStatus $SourceStatus
+}
+
 function Get-CodexSessionEvents {
     param(
         [object]$CodexConfig,
@@ -296,57 +1503,180 @@ function Get-CodexSessionEvents {
         [object]$SourceStatus = $null
     )
 
-    $SessionsDirectory = ""
-    if ($null -ne $CodexConfig -and $CodexConfig.PSObject.Properties.Name -contains "sessionsDirectory") {
-        $SessionsDirectory = $CodexConfig.sessionsDirectory
-    }
-    $parseSessionContent = Get-ConfigBool $CodexConfig "parseSessionContent" $true
-    $maxSessions = Get-ConfigInt $CodexConfig "maxSessions" 0
-    $maxSessionLines = Get-ConfigInt $CodexConfig "maxSessionLines" 1200
-    $maxTitleChars = Get-ConfigInt $CodexConfig "maxTitleChars" 50
-    $maxDetailsChars = Get-ConfigInt $CodexConfig "maxDetailsChars" 200
-
-    $dir = ConvertTo-AbsolutePath $SessionsDirectory
     $result = New-Object System.Collections.Generic.List[object]
-
-    $scanDirectories = New-Object System.Collections.Generic.List[object]
-    if (Test-Path -LiteralPath $dir -PathType Container) {
-        [void]$scanDirectories.Add([pscustomobject]@{
-            path = $dir
-            evidencePrefix = ""
-        })
+    if ($null -ne $SourceStatus) {
+        Set-ReliabilityDateWindow $SourceStatus $StartTime $EndTime
     }
 
-    $sessionsLeaf = Split-Path -Leaf $dir
-    if ([string]::Equals($sessionsLeaf, "sessions", [System.StringComparison]::OrdinalIgnoreCase)) {
-        $archivedSessionsDirectory = Join-Path (Split-Path -Parent $dir) "archived_sessions"
-        if (Test-Path -LiteralPath $archivedSessionsDirectory -PathType Container) {
-            [void]$scanDirectories.Add([pscustomobject]@{
-                path = $archivedSessionsDirectory
-                evidencePrefix = "archived_sessions"
-            })
-        }
-    }
-
-    if ($scanDirectories.Count -eq 0) {
-        if ($null -ne $SourceStatus) {
-            $SourceStatus.codexSessionsScanned = 0
-        }
+    if ($null -eq $CodexConfig) {
+        Set-CodexReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -SourceInstanceId "codex:sessions" `
+            -Configured $false `
+            -Enabled $false `
+            -Status "not_configured" `
+            -Completeness "not_attempted" `
+            -SafeFailureCodes @("source_not_configured") `
+            -ReasonCode "not_configured"
         return $result
     }
 
-    $targetDate = $StartTime.ToString("yyyy-MM-dd")
-    $datePathA = $StartTime.ToString("yyyy\\MM\\dd")
-    $datePathB = $StartTime.ToString("yyyy/MM/dd")
+    if ($CodexConfig.PSObject.Properties.Name -contains "enabled" -and
+        -not (Get-ConfigBool $CodexConfig "enabled" $true)) {
+        Set-CodexReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -SourceInstanceId "codex:sessions" `
+            -Configured $true `
+            -Enabled $false `
+            -Status "disabled" `
+            -Completeness "not_attempted" `
+            -SafeFailureCodes @("source_disabled") `
+            -ReasonCode "disabled"
+        return $result
+    }
+
+    $SessionsDirectory = ""
+    if ($CodexConfig.PSObject.Properties.Name -contains "sessionsDirectory") {
+        $SessionsDirectory = [string]$CodexConfig.sessionsDirectory
+    }
+    if ([string]::IsNullOrWhiteSpace($SessionsDirectory)) {
+        Set-CodexReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -SourceInstanceId "codex:sessions" `
+            -Configured $false `
+            -Enabled $true `
+            -Status "not_configured" `
+            -Completeness "not_attempted" `
+            -SafeFailureCodes @("source_not_configured") `
+            -ReasonCode "not_configured"
+        return $result
+    }
+
+    $parseSessionContent = Get-ConfigBool $CodexConfig "parseSessionContent" $true
+    $maxSessions = Get-ConfigInt $CodexConfig "maxSessions" 0
+    $includeRecentDays = Get-ConfigInt $CodexConfig "includeRecentDays" 1
+    $maxSessionLines = Get-ConfigInt $CodexConfig "maxSessionLines" 1200
+    $maxTitleChars = Get-ConfigInt $CodexConfig "maxTitleChars" 50
+    $maxDetailsChars = Get-ConfigInt $CodexConfig "maxDetailsChars" 200
+    if ($maxSessions -lt 0) {
+        $maxSessions = 0
+    }
+    if ($includeRecentDays -lt 1) {
+        $includeRecentDays = 1
+    }
+    if ($maxSessionLines -le 0) {
+        $maxSessionLines = 1200
+    }
+
+    try {
+        $dir = ConvertTo-AbsolutePath $SessionsDirectory
+    } catch {
+        Set-CodexReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -SourceInstanceId "codex:sessions" `
+            -Configured $false `
+            -Enabled $true `
+            -Status "not_configured" `
+            -Completeness "not_attempted" `
+            -SafeFailureCodes @("source_not_configured") `
+            -ReasonCode "not_configured"
+        return $result
+    }
+
+    $scanDirectories = New-Object System.Collections.Generic.List[object]
+    $sessionsLeaf = Split-Path -Leaf $dir
+    $sessionsParentLeaf = Split-Path -Leaf (Split-Path -Parent $dir)
+    [void]$scanDirectories.Add([pscustomobject][ordered]@{
+        path = $dir
+        evidencePrefix = ""
+        sourceInstanceId = "codex:sessions"
+        exists = (Test-Path -LiteralPath $dir -PathType Container)
+        enumerationFailures = 0
+        recordsObserved = 0
+        recordsAccepted = 0
+        recordsRejected = 0
+        openFailures = 0
+        readFailures = 0
+        decodeFailures = 0
+        parseFailures = 0
+        filesSelected = 0
+        filesSucceeded = 0
+        itemTruncated = $false
+        lineTruncated = $false
+    })
+    if ([string]::Equals($sessionsLeaf, "sessions", [System.StringComparison]::OrdinalIgnoreCase) -and
+        [string]::Equals($sessionsParentLeaf, ".codex", [System.StringComparison]::OrdinalIgnoreCase)) {
+        $archivedSessionsDirectory = Join-Path (Split-Path -Parent $dir) "archived_sessions"
+        [void]$scanDirectories.Add([pscustomobject][ordered]@{
+            path = $archivedSessionsDirectory
+            evidencePrefix = "archived_sessions"
+            sourceInstanceId = "codex:archived_sessions"
+            exists = (Test-Path -LiteralPath $archivedSessionsDirectory -PathType Container)
+            enumerationFailures = 0
+            recordsObserved = 0
+            recordsAccepted = 0
+            recordsRejected = 0
+            openFailures = 0
+            readFailures = 0
+            decodeFailures = 0
+            parseFailures = 0
+            filesSelected = 0
+            filesSucceeded = 0
+            itemTruncated = $false
+            lineTruncated = $false
+        })
+    }
+
+    $candidateStartTime = $StartTime.AddDays(-1 * ($includeRecentDays - 1))
+    $candidateDateTokens = @(
+        for ($offset = 0; $offset -lt $includeRecentDays; $offset++) {
+            $candidateDate = $StartTime.AddDays(-1 * $offset)
+            [pscustomobject][ordered]@{
+                plain = $candidateDate.ToString("yyyy-MM-dd")
+                windows = $candidateDate.ToString("yyyy\\MM\\dd")
+                portable = $candidateDate.ToString("yyyy/MM/dd")
+            }
+        }
+    )
     $fileCandidates = New-Object System.Collections.Generic.List[object]
     foreach ($scanDirectory in @($scanDirectories.ToArray())) {
+        if (-not [bool]$scanDirectory.exists) {
+            continue
+        }
         $scanRoot = [string]$scanDirectory.path
-        foreach ($candidate in @(Get-ChildItem -LiteralPath $scanRoot -Recurse -File -ErrorAction SilentlyContinue)) {
-            $matchesDate =
-                ($candidate.LastWriteTime -ge $StartTime -and $candidate.LastWriteTime -lt $EndTime) -or
-                ($candidate.FullName.IndexOf($targetDate, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -or
-                ($candidate.FullName.IndexOf($datePathA, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -or
-                ($candidate.FullName.Replace("\", "/").IndexOf($datePathB, [System.StringComparison]::OrdinalIgnoreCase) -ge 0)
+        try {
+            $directoryCandidates = @(
+                Get-ChildItem -LiteralPath $scanRoot -Recurse -File -Filter "*.jsonl" -ErrorAction Stop
+            )
+        } catch {
+            $scanDirectory.enumerationFailures++
+            continue
+        }
+        foreach ($candidate in $directoryCandidates) {
+            $normalizedCandidatePath = $candidate.FullName.Replace("\", "/")
+            $matchesDate = (
+                $candidate.LastWriteTime -ge $candidateStartTime -and
+                $candidate.LastWriteTime -lt $EndTime
+            )
+            if (-not $matchesDate) {
+                foreach ($dateToken in $candidateDateTokens) {
+                    if ($candidate.FullName.IndexOf(
+                            [string]$dateToken.plain,
+                            [System.StringComparison]::OrdinalIgnoreCase
+                        ) -ge 0 -or
+                        $candidate.FullName.IndexOf(
+                            [string]$dateToken.windows,
+                            [System.StringComparison]::OrdinalIgnoreCase
+                        ) -ge 0 -or
+                        $normalizedCandidatePath.IndexOf(
+                            [string]$dateToken.portable,
+                            [System.StringComparison]::OrdinalIgnoreCase
+                        ) -ge 0) {
+                        $matchesDate = $true
+                        break
+                    }
+                }
+            }
             if (-not $matchesDate) {
                 continue
             }
@@ -359,13 +1689,19 @@ function Get-CodexSessionEvents {
                 file = $candidate
                 evidence = $relative
                 identity = (Get-CodexSessionFileIdentity $candidate)
+                source = $scanDirectory
             })
         }
     }
 
     $seenSessionIdentities = @{}
     $uniqueFiles = New-Object System.Collections.Generic.List[object]
-    foreach ($candidate in @($fileCandidates.ToArray() | Sort-Object -Property @{ Expression = { $_.file.LastWriteTime }; Descending = $true })) {
+    foreach ($candidate in @(
+        $fileCandidates.ToArray() |
+            Sort-Object -Property `
+                @{ Expression = { $_.file.LastWriteTimeUtc }; Descending = $true },
+                @{ Expression = { [string]$_.identity }; Descending = $false }
+    )) {
         $identity = ConvertTo-DedupIdentity ([string]$candidate.identity)
         if ($seenSessionIdentities.ContainsKey($identity)) {
             continue
@@ -374,22 +1710,24 @@ function Get-CodexSessionEvents {
         [void]$uniqueFiles.Add($candidate)
     }
 
-    $files = @($uniqueFiles.ToArray())
-    if ($maxSessions -gt 0) {
-        $files = @($files | Select-Object -First $maxSessions)
+    $allFiles = @($uniqueFiles.ToArray())
+    $files = $allFiles
+    if ($maxSessions -gt 0 -and $allFiles.Count -gt $maxSessions) {
+        $files = @($allFiles | Select-Object -First $maxSessions)
+        foreach ($notSelected in @($allFiles | Select-Object -Skip $maxSessions)) {
+            $notSelected.source.itemTruncated = $true
+        }
     }
 
     if ($null -ne $SourceStatus) {
         $SourceStatus.codexSessionsScanned = @($files).Count
     }
 
-    if (-not $files) {
-        return $result
-    }
-
     foreach ($fileEntry in $files) {
         $file = $fileEntry.file
         $relative = [string]$fileEntry.evidence
+        $directoryStatus = $fileEntry.source
+        $directoryStatus.filesSelected++
         if (-not $parseSessionContent) {
             if ($null -ne $SourceStatus) {
                 $SourceStatus.codexSessionsSkipped++
@@ -402,17 +1740,35 @@ function Get-CodexSessionEvents {
         $results = New-Object System.Collections.Generic.List[string]
         $humanActions = New-Object System.Collections.Generic.List[string]
         $keywordCorpus = New-Object System.Collections.Generic.List[string]
+        $structuredEvidenceFacts = New-Object System.Collections.Generic.List[object]
+        $hasStructuredTaskCompleteClaim = $false
         $lineCount = 0
         $includedRecordCount = 0
 
-        foreach ($line in (Get-Content -LiteralPath $file.FullName -Encoding UTF8 -TotalCount $maxSessionLines -ErrorAction SilentlyContinue)) {
+        $readResult = Read-ReliabilityUtf8Lines -Path $file.FullName -LineLimit $maxSessionLines
+        $directoryStatus.openFailures += [int]$readResult.openFailures
+        $directoryStatus.readFailures += [int]$readResult.readFailures
+        $directoryStatus.decodeFailures += [int]$readResult.decodeFailures
+        if ([bool]$readResult.wasTruncated) {
+            $directoryStatus.lineTruncated = $true
+        }
+        if ($readResult.openFailures -eq 0 -and
+            $readResult.readFailures -eq 0 -and
+            ($readResult.decodeFailures -eq 0 -or @($readResult.lines).Count -gt 0)) {
+            $directoryStatus.filesSucceeded++
+        }
+
+        foreach ($line in @($readResult.lines)) {
             if ([string]::IsNullOrWhiteSpace($line)) {
                 continue
             }
             $lineCount++
+            $directoryStatus.recordsObserved++
             try {
-                $record = $line | ConvertFrom-Json
+                $record = $line | ConvertFrom-Json -ErrorAction Stop
             } catch {
+                $directoryStatus.parseFailures++
+                $directoryStatus.recordsRejected++
                 continue
             }
             $recordTime = Get-CodexRecordTime $record
@@ -437,6 +1793,7 @@ function Get-CodexSessionEvents {
                 continue
             }
             $includedRecordCount++
+            $directoryStatus.recordsAccepted++
 
             if ($payloadType -eq "user_message" -or ($payloadType -eq "message" -and $role -eq "user")) {
                 foreach ($text in (Get-PayloadText $payload)) {
@@ -464,8 +1821,13 @@ function Get-CodexSessionEvents {
             if (-not [string]::IsNullOrWhiteSpace($toolAction)) {
                 Add-UniqueLimited $actions $toolAction 6
             }
+            $structuredTestFact = Get-ReliabilityCodexStructuredTestFact $record
+            if ($null -ne $structuredTestFact) {
+                [void]$structuredEvidenceFacts.Add($structuredTestFact)
+            }
 
             if ($payloadType -eq "task_complete") {
+                $hasStructuredTaskCompleteClaim = $true
                 Add-UniqueLimited $results "任务完成" 2
                 foreach ($text in (Get-PayloadText $payload)) {
                     Add-UniqueLimited $results (Get-FirstUsefulLine $text 80) 2
@@ -505,7 +1867,7 @@ function Get-CodexSessionEvents {
         if ($keywords.Count -gt 0) {
             [void]$detailParts.Add("关键词: $($keywords -join '、')")
         }
-        if ($lineCount -ge $maxSessionLines) {
+        if ([bool]$readResult.wasTruncated) {
             [void]$detailParts.Add("提示: session内容已按行数上限截断")
         }
 
@@ -514,11 +1876,20 @@ function Get-CodexSessionEvents {
             $details = "未提取到足够明确的任务摘要，请人工确认。"
         }
         $category = Get-EventCategory "$title`n$details"
+        if ($hasStructuredTaskCompleteClaim) {
+            $category = "task_complete"
+        }
         $artifactType = Get-ArtifactType "$title`n$details"
         $relevance = Get-EventRelevance "$title`n$details" $artifactType
         $needsReview = ($keywords.Count -eq 0 -or $tasks.Count -eq 0)
         $agentEventKey = New-StableEventKey "codex" "session" @($fileEntry.identity, $Date, "agent")
-        [void]$result.Add((New-InternEvent -Date $Date -Source "codex" -Category $category -Actor "agent" -Title $title -Details $details -Evidence $relative -Confidence "medium" -Include $false -NeedsHumanReview $needsReview -Relevance $relevance -ArtifactType $artifactType -EventKey $agentEventKey))
+        $agentEvent = New-InternEvent -Date $Date -Source "codex" -Category $category -Actor "agent" -Title $title -Details $details -Evidence $relative -Confidence "medium" -Include $false -NeedsHumanReview $needsReview -Relevance $relevance -ArtifactType $artifactType -EventKey $agentEventKey
+        if ($structuredEvidenceFacts.Count -gt 0) {
+            $agentEvent | Add-Member `
+                -NotePropertyName "structuredEvidenceFacts" `
+                -NotePropertyValue @($structuredEvidenceFacts.ToArray())
+        }
+        [void]$result.Add($agentEvent)
         if ($null -ne $SourceStatus) {
             $SourceStatus.codexSessionsIncluded++
         }
@@ -531,7 +1902,159 @@ function Get-CodexSessionEvents {
             [void]$result.Add((New-InternEvent -Date $Date -Source "codex" -Category $category -Actor "human" -Title $humanTitle -Details "人工介入: $humanSummary" -Evidence $relative -Confidence "medium" -Include $false -NeedsHumanReview $false -Relevance $humanRelevance -ArtifactType $artifactType -EventKey $humanEventKey))
         }
     }
+
+    foreach ($directoryStatus in @($scanDirectories.ToArray())) {
+        if (-not [bool]$directoryStatus.exists) {
+            Set-CodexReliabilityResult `
+                -SourceStatus $SourceStatus `
+                -SourceInstanceId ([string]$directoryStatus.sourceInstanceId) `
+                -Configured $true `
+                -Enabled $true `
+                -Status "unavailable" `
+                -Completeness "not_attempted" `
+                -SafeFailureCodes @("directory_missing") `
+                -ReasonCode "source_unavailable"
+            continue
+        }
+
+        if ([int]$directoryStatus.enumerationFailures -gt 0) {
+            Set-CodexReliabilityResult `
+                -SourceStatus $SourceStatus `
+                -SourceInstanceId ([string]$directoryStatus.sourceInstanceId) `
+                -Configured $true `
+                -Enabled $true `
+                -Status "read_failed" `
+                -Completeness "partial" `
+                -EnumerationFailures ([int]$directoryStatus.enumerationFailures) `
+                -SafeFailureCodes @("enumeration_failed") `
+                -ReasonCode "read_failed"
+            continue
+        }
+
+        if (-not $parseSessionContent) {
+            Set-CodexReliabilityResult `
+                -SourceStatus $SourceStatus `
+                -SourceInstanceId ([string]$directoryStatus.sourceInstanceId) `
+                -Configured $true `
+                -Enabled $true `
+                -Status "policy_blocked" `
+                -Completeness "not_attempted" `
+                -SafeFailureCodes @("policy_blocked") `
+                -ReasonCode "policy_blocked"
+            continue
+        }
+
+        $failureCount =
+            [int]$directoryStatus.openFailures +
+            [int]$directoryStatus.readFailures +
+            [int]$directoryStatus.decodeFailures +
+            [int]$directoryStatus.parseFailures
+        $wasTruncated = ([bool]$directoryStatus.itemTruncated -or [bool]$directoryStatus.lineTruncated)
+        $status = "ok"
+        $completeness = "complete"
+        $reasonCode = "complete"
+        $safeFailureCodes = New-Object System.Collections.Generic.List[string]
+        if ([int]$directoryStatus.openFailures -gt 0) { [void]$safeFailureCodes.Add("open_failed") }
+        if ([int]$directoryStatus.readFailures -gt 0) { [void]$safeFailureCodes.Add("read_failed") }
+        if ([int]$directoryStatus.decodeFailures -gt 0) { [void]$safeFailureCodes.Add("decode_failed") }
+        if ([int]$directoryStatus.parseFailures -gt 0) { [void]$safeFailureCodes.Add("json_parse_failed") }
+        if ($wasTruncated) { [void]$safeFailureCodes.Add("limit_reached") }
+
+        if ($failureCount -gt 0) {
+            $completeness = "partial"
+            if ([int]$directoryStatus.recordsAccepted -gt 0 -or
+                [int]$directoryStatus.filesSucceeded -gt 0) {
+                $status = "partial"
+                $reasonCode = "partial_failure"
+            } else {
+                $status = "read_failed"
+                $reasonCode = "read_failed"
+            }
+        } elseif ($wasTruncated) {
+            $status = "truncated"
+            $completeness = "partial"
+            $reasonCode = "limit_reached"
+        } elseif ([int]$directoryStatus.recordsAccepted -eq 0) {
+            $status = "empty"
+        }
+
+        $cutoffKind = "none"
+        $configuredLimit = $null
+        if ([bool]$directoryStatus.itemTruncated -and [bool]$directoryStatus.lineTruncated) {
+            $cutoffKind = "multiple_limits"
+            $configuredLimit = $maxSessions
+        } elseif ([bool]$directoryStatus.itemTruncated) {
+            $cutoffKind = "item_limit"
+            $configuredLimit = $maxSessions
+        } elseif ([bool]$directoryStatus.lineTruncated) {
+            $cutoffKind = "line_limit"
+            $configuredLimit = $maxSessionLines
+        }
+
+        Set-CodexReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -SourceInstanceId ([string]$directoryStatus.sourceInstanceId) `
+            -Configured $true `
+            -Enabled $true `
+            -Status $status `
+            -Completeness $completeness `
+            -RecordsObserved ([int]$directoryStatus.recordsObserved) `
+            -RecordsAccepted ([int]$directoryStatus.recordsAccepted) `
+            -RecordsRejected ([int]$directoryStatus.recordsRejected) `
+            -OpenFailures ([int]$directoryStatus.openFailures) `
+            -ReadFailures ([int]$directoryStatus.readFailures) `
+            -DecodeFailures ([int]$directoryStatus.decodeFailures) `
+            -ParseFailures ([int]$directoryStatus.parseFailures) `
+            -SafeFailureCodes @($safeFailureCodes.ToArray()) `
+            -WasTruncated $wasTruncated `
+            -CutoffKind $cutoffKind `
+            -ConfiguredLimit $configuredLimit `
+            -ReasonCode $reasonCode
+    }
     return $result
+}
+
+function Set-ManualNotesReliabilityResult {
+    param(
+        [object]$SourceStatus,
+        [bool]$Configured,
+        [bool]$Enabled,
+        [string]$Status,
+        [string]$Completeness,
+        [int]$RecordsObserved = 0,
+        [int]$RecordsAccepted = 0,
+        [int]$RecordsRejected = 0,
+        [int]$OpenFailures = 0,
+        [int]$ReadFailures = 0,
+        [int]$DecodeFailures = 0,
+        [int]$ParseFailures = 0,
+        [string[]]$SafeFailureCodes = @(),
+        [string]$ReasonCode
+    )
+
+    if ($null -eq $SourceStatus) {
+        return
+    }
+    $result = New-SourceStatusRecord `
+        -SourceType "manual_notes" `
+        -SourceInstanceId "manual_notes:configured" `
+        -Configured $Configured `
+        -Enabled $Enabled `
+        -Status $Status `
+        -Completeness $Completeness `
+        -RecordsObserved $RecordsObserved `
+        -RecordsAccepted $RecordsAccepted `
+        -RecordsRejected $RecordsRejected `
+        -OpenFailures $OpenFailures `
+        -ReadFailures $ReadFailures `
+        -DecodeFailures $DecodeFailures `
+        -ParseFailures $ParseFailures `
+        -SafeFailureCodes $SafeFailureCodes `
+        -WindowStart ([string]$SourceStatus._reliabilityWindowStart) `
+        -WindowEnd ([string]$SourceStatus._reliabilityWindowEnd) `
+        -IsComplete ($Completeness -ceq "complete") `
+        -ReasonCode $ReasonCode
+    Set-ReliabilitySourceResult $SourceStatus $result
 }
 
 function Get-ManualFeishuEvents {
@@ -542,11 +2065,39 @@ function Get-ManualFeishuEvents {
     )
 
     $result = New-Object System.Collections.Generic.List[object]
+    if ($null -ne $SourceStatus) {
+        $dateWindow = Get-ReliabilityDateWindow $Date
+        $SourceStatus._reliabilityWindowStart = [string]$dateWindow.start
+        $SourceStatus._reliabilityWindowEnd = [string]$dateWindow.end
+    }
+
+    if ($null -eq $FeishuConfig) {
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.manualNotesStatus = "missing"
+        }
+        Set-ManualNotesReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -Configured $false `
+            -Enabled $false `
+            -Status "not_configured" `
+            -Completeness "not_attempted" `
+            -SafeFailureCodes @("source_not_configured") `
+            -ReasonCode "not_configured"
+        return $result
+    }
 
     if (-not (Get-ConfigBool $FeishuConfig "enabled" $false)) {
         if ($null -ne $SourceStatus) {
             $SourceStatus.manualNotesStatus = "disabled"
         }
+        Set-ManualNotesReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -Configured $true `
+            -Enabled $false `
+            -Status "disabled" `
+            -Completeness "not_attempted" `
+            -SafeFailureCodes @("source_disabled") `
+            -ReasonCode "disabled"
         return $result
     }
 
@@ -563,47 +2114,171 @@ function Get-ManualFeishuEvents {
         if ($null -ne $SourceStatus) {
             $SourceStatus.manualNotesStatus = "missing"
         }
+        Set-ManualNotesReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -Configured $false `
+            -Enabled $true `
+            -Status "not_configured" `
+            -Completeness "not_attempted" `
+            -SafeFailureCodes @("source_not_configured") `
+            -ReasonCode "not_configured"
         return $result
     }
 
     $notesPath = ""
-    if (-not [string]::IsNullOrWhiteSpace($manualNotesPath)) {
-        $notesPath = ConvertTo-AbsolutePath $manualNotesPath
-    } else {
-        $notesPath = Join-Path (ConvertTo-AbsolutePath $manualNotesDirectory) ("$Date.md")
-    }
-
-    if (-not (Test-Path -LiteralPath $notesPath -PathType Leaf)) {
+    try {
+        if (-not [string]::IsNullOrWhiteSpace($manualNotesPath)) {
+            $notesPath = ConvertTo-AbsolutePath $manualNotesPath
+        } else {
+            $notesPath = Join-Path (ConvertTo-AbsolutePath $manualNotesDirectory) ("$Date.md")
+        }
+    } catch {
         if ($null -ne $SourceStatus) {
             $SourceStatus.manualNotesStatus = "missing"
         }
+        Set-ManualNotesReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -Configured $false `
+            -Enabled $true `
+            -Status "not_configured" `
+            -Completeness "not_attempted" `
+            -SafeFailureCodes @("settings_invalid") `
+            -ReasonCode "not_configured"
         return $result
     }
 
-    $content = Get-Content -LiteralPath $notesPath -Raw -Encoding UTF8
-    if ([string]::IsNullOrWhiteSpace($content)) {
+    if (-not (Test-Path -LiteralPath $notesPath -PathType Leaf -ErrorAction SilentlyContinue)) {
         if ($null -ne $SourceStatus) {
             $SourceStatus.manualNotesStatus = "missing"
         }
+        Set-ManualNotesReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -Configured $true `
+            -Enabled $true `
+            -Status "unavailable" `
+            -Completeness "not_attempted" `
+            -SafeFailureCodes @("input_missing") `
+            -ReasonCode "source_unavailable"
         return $result
     }
 
-    if ($null -ne $SourceStatus) {
-        $SourceStatus.manualNotesStatus = "loaded"
+    $readResult = Read-ReliabilityUtf8Lines -Path $notesPath
+    if ([int]$readResult.openFailures -gt 0) {
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.manualNotesStatus = "read_error"
+        }
+        Set-ManualNotesReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -Configured $true `
+            -Enabled $true `
+            -Status "read_failed" `
+            -Completeness "partial" `
+            -OpenFailures ([int]$readResult.openFailures) `
+            -SafeFailureCodes @("open_failed") `
+            -ReasonCode "read_failed"
+        return $result
+    }
+    if ([int]$readResult.readFailures -gt 0) {
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.manualNotesStatus = "read_error"
+        }
+        Set-ManualNotesReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -Configured $true `
+            -Enabled $true `
+            -Status "read_failed" `
+            -Completeness "partial" `
+            -ReadFailures ([int]$readResult.readFailures) `
+            -SafeFailureCodes @("read_failed") `
+            -ReasonCode "read_failed"
+        return $result
+    }
+    if ([int]$readResult.decodeFailures -gt 0) {
+        if ($null -ne $SourceStatus) {
+            $SourceStatus.manualNotesStatus = "invalid_input"
+        }
+        Set-ManualNotesReliabilityResult `
+            -SourceStatus $SourceStatus `
+            -Configured $true `
+            -Enabled $true `
+            -Status "read_failed" `
+            -Completeness "partial" `
+            -DecodeFailures ([int]$readResult.decodeFailures) `
+            -SafeFailureCodes @("decode_failed") `
+            -ReasonCode "read_failed"
+        return $result
     }
 
-    foreach ($line in ($content.TrimEnd() -split "`r?`n")) {
+    $recordsObserved = 0
+    $recordsAccepted = 0
+    $recordsRejected = 0
+    $parseFailures = 0
+    foreach ($line in @($readResult.lines)) {
         if ([string]::IsNullOrWhiteSpace($line)) {
             continue
         }
-        $displayLine = ConvertTo-FeishuPrivacySafeDisplayText $line
-        $title = Get-ShortTitle $displayLine
-        $category = Get-EventCategory $line
-        $artifactType = Get-ArtifactType $line
-        $relevance = Get-EventRelevance $line $artifactType
-        $eventKey = New-StableEventKey "feishu" "note" @($notesPath, $Date, $line)
-        [void]$result.Add((New-InternEvent -Date $Date -Source "feishu" -Category $category -Actor "human" -Title $title -Details $displayLine -Evidence "" -Confidence "medium" -Relevance $relevance -ArtifactType $artifactType -EventKey $eventKey))
+        $recordsObserved++
+        if ([regex]::IsMatch($line, "[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]")) {
+            $recordsRejected++
+            $parseFailures++
+            continue
+        }
+        try {
+            $displayLine = ConvertTo-FeishuPrivacySafeDisplayText $line
+            if ([string]::IsNullOrWhiteSpace($displayLine)) {
+                throw "invalid"
+            }
+            $title = Get-ShortTitle $displayLine
+            $category = Get-EventCategory $line
+            $artifactType = Get-ArtifactType $line
+            $relevance = Get-EventRelevance $line $artifactType
+            $eventKey = New-StableEventKey "feishu" "note" @($notesPath, $Date, $line)
+            [void]$result.Add((New-InternEvent -Date $Date -Source "feishu" -Category $category -Actor "human" -Title $title -Details $displayLine -Evidence "" -Confidence "medium" -Relevance $relevance -ArtifactType $artifactType -EventKey $eventKey))
+            $recordsAccepted++
+        } catch {
+            $recordsRejected++
+            $parseFailures++
+        }
     }
+
+    $resolvedStatus = "ok"
+    $completeness = "complete"
+    $reasonCode = "complete"
+    $safeFailureCodes = @()
+    if ($parseFailures -gt 0) {
+        $completeness = "partial"
+        $safeFailureCodes = @("input_invalid")
+        if ($recordsAccepted -gt 0) {
+            $resolvedStatus = "partial"
+            $reasonCode = "partial_failure"
+        } else {
+            $resolvedStatus = "read_failed"
+            $reasonCode = "read_failed"
+        }
+    } elseif ($recordsAccepted -eq 0) {
+        $resolvedStatus = "empty"
+    }
+
+    if ($null -ne $SourceStatus) {
+        $SourceStatus.manualNotesStatus = switch ($resolvedStatus) {
+            "ok" { "loaded" }
+            "empty" { "loaded" }
+            "partial" { "partial" }
+            default { "invalid_input" }
+        }
+    }
+    Set-ManualNotesReliabilityResult `
+        -SourceStatus $SourceStatus `
+        -Configured $true `
+        -Enabled $true `
+        -Status $resolvedStatus `
+        -Completeness $completeness `
+        -RecordsObserved $recordsObserved `
+        -RecordsAccepted $recordsAccepted `
+        -RecordsRejected $recordsRejected `
+        -ParseFailures $parseFailures `
+        -SafeFailureCodes $safeFailureCodes `
+        -ReasonCode $reasonCode
     return $result
 }
 

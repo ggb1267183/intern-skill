@@ -11,6 +11,44 @@
     return [System.IO.Path]::GetFullPath($expanded)
 }
 
+function Resolve-InternGitExecutable {
+    param([AllowEmptyString()][string]$ConfiguredValue = "")
+
+    $candidate = [Environment]::ExpandEnvironmentVariables(
+        [string]$ConfiguredValue
+    ).Trim()
+    if ([string]::IsNullOrWhiteSpace($candidate)) {
+        $candidate = "git"
+    }
+
+    if ([IO.Path]::IsPathRooted($candidate) -or
+        $candidate.Contains([IO.Path]::DirectorySeparatorChar) -or
+        $candidate.Contains([IO.Path]::AltDirectorySeparatorChar)) {
+        try {
+            $resolvedPath = ConvertTo-AbsolutePath $candidate
+        } catch {
+            return ""
+        }
+        if (Test-Path -LiteralPath $resolvedPath -PathType Leaf) {
+            return $resolvedPath
+        }
+        return ""
+    }
+
+    if ($candidate -cnotmatch '^[A-Za-z0-9._-]+$') {
+        return ""
+    }
+    $command = @(
+        Get-Command -Name $candidate -CommandType Application `
+            -ErrorAction SilentlyContinue
+    ) | Select-Object -First 1
+    if ($null -eq $command -or
+        [string]::IsNullOrWhiteSpace([string]$command.Source)) {
+        return ""
+    }
+    return [string]$command.Source
+}
+
 function ConvertTo-RecordDateTime {
     param([object]$Value)
 
@@ -131,13 +169,30 @@ function Get-ConfigBool {
         return $Default
     }
     $property = $Object.PSObject.Properties[$Name]
-    if ($null -eq $property -or $null -eq $property.Value) {
+    if ($null -eq $property) {
         return $Default
     }
+    if ($property.Value -isnot [bool]) {
+        throw "Configuration boolean is invalid."
+    }
+    return [bool]$property.Value
+}
+
+function Get-InternV012Utf8Sha256 {
+    param([AllowEmptyString()][string]$Text)
+
+    $encoding = New-Object System.Text.UTF8Encoding($true, $true)
+    $payload = $encoding.GetBytes($Text + [Environment]::NewLine)
+    $preamble = $encoding.GetPreamble()
+    $bytes = New-Object byte[] ($preamble.Length + $payload.Length)
+    [Array]::Copy($preamble, 0, $bytes, 0, $preamble.Length)
+    [Array]::Copy($payload, 0, $bytes, $preamble.Length, $payload.Length)
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
     try {
-        return [bool]$property.Value
-    } catch {
-        return $Default
+        $hash = $sha256.ComputeHash($bytes)
+        return (($hash | ForEach-Object { $_.ToString("x2") }) -join "")
+    } finally {
+        $sha256.Dispose()
     }
 }
 

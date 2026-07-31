@@ -10,8 +10,11 @@
     "title",
     "state",
     "eventIds",
+    "completionBasisEventIds",
+    "resolutionBasisEventIds",
     "createdAt",
-    "updatedAt"
+    "updatedAt",
+    "legacyManualLabel"
   ],
   "properties": {
     "schemaVersion": {
@@ -28,11 +31,11 @@
     "state": {
       "type": "string",
       "enum": [
-        "proposed",
+        "evidence_only",
         "active",
+        "at_risk",
         "blocked",
-        "completed",
-        "archived"
+        "completed"
       ]
     },
     "eventIds": {
@@ -43,6 +46,13 @@
       }
     },
     "completionBasisEventIds": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/id"
+      }
+    },
+    "resolutionBasisEventIds": {
       "type": "array",
       "uniqueItems": true,
       "items": {
@@ -69,6 +79,27 @@
       ]
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "completed"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "then": {
+        "properties": {
+          "completionBasisEventIds": {
+            "minItems": 1
+          }
+        }
+      }
+    }
+  ],
   "$defs": {
     "id": {
       "type": "string",

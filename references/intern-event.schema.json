@@ -7,12 +7,15 @@
   "required": [
     "schemaVersion",
     "eventId",
+    "sourceOccurrenceId",
     "eventKey",
+    "contentFingerprint",
     "date",
     "occurredAt",
     "sourceType",
     "sourceInstanceId",
     "sourceRecordId",
+    "stableProjectKeyId",
     "actor",
     "category",
     "artifactType",
@@ -21,6 +24,7 @@
     "confidence",
     "relevance",
     "reportDisposition",
+    "evidenceOrigin",
     "validityState",
     "dedupState",
     "visibility",
@@ -37,10 +41,17 @@
     "eventId": {
       "$ref": "#/$defs/id"
     },
+    "sourceOccurrenceId": {
+      "$ref": "#/$defs/id"
+    },
     "eventKey": {
       "type": "string",
       "minLength": 1,
-      "maxLength": 512
+      "maxLength": 512,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:|+\\-]{0,511}$"
+    },
+    "contentFingerprint": {
+      "$ref": "#/$defs/id"
     },
     "date": {
       "type": "string",
@@ -67,7 +78,8 @@
         "feishu_communication",
         "feishu_polling",
         "feishu_event",
-        "github"
+        "github",
+        "unknown"
       ]
     },
     "sourceInstanceId": {
@@ -75,6 +87,16 @@
     },
     "sourceRecordId": {
       "$ref": "#/$defs/id"
+    },
+    "stableProjectKeyId": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "actor": {
       "type": "string",
@@ -130,19 +152,29 @@
         "review_only"
       ]
     },
+    "evidenceOrigin": {
+      "type": "string",
+      "enum": [
+        "source",
+        "model",
+        "human_confirmation"
+      ]
+    },
     "validityState": {
       "type": "string",
       "enum": [
         "current",
         "withdrawn",
         "superseded",
-        "excluded"
+        "excluded",
+        "invalid"
       ]
     },
     "dedupState": {
       "type": "string",
       "enum": [
         "unique",
+        "canonical",
         "duplicate",
         "collision"
       ]
@@ -172,8 +204,12 @@
           "dedup_key_collision",
           "source_withdrawn",
           "source_superseded",
+          "source_invalid",
           "policy_blocked",
-          "legacy_compatibility"
+          "not_observed_current_generation",
+          "legacy_compatibility",
+          "explicit_resolution",
+          "completion_verification"
         ]
       }
     },
@@ -206,9 +242,7 @@
             ]
           },
           "safeLocator": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 512
+            "$ref": "#/$defs/id"
           },
           "observedAt": {
             "type": "string",
@@ -220,21 +254,52 @@
     "lineage": {
       "type": "object",
       "additionalProperties": false,
+      "required": [
+        "duplicateOfEventId",
+        "duplicateEventIds",
+        "collisionGroupId",
+        "supersedesEventId",
+        "supersededByEventId",
+        "withdrawsEventId",
+        "withdrawnByEventId",
+        "withdrawalSourceOccurrenceId",
+        "resolvesEventIds"
+      ],
       "properties": {
         "duplicateOfEventId": {
-          "$ref": "#/$defs/id"
+          "$ref": "#/$defs/nullableId"
+        },
+        "duplicateEventIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
         },
         "collisionGroupId": {
-          "$ref": "#/$defs/id"
+          "$ref": "#/$defs/nullableId"
         },
         "supersedesEventId": {
-          "$ref": "#/$defs/id"
+          "$ref": "#/$defs/nullableId"
         },
         "supersededByEventId": {
-          "$ref": "#/$defs/id"
+          "$ref": "#/$defs/nullableId"
         },
-        "withdrawalRecordId": {
-          "$ref": "#/$defs/id"
+        "withdrawsEventId": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "withdrawnByEventId": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "withdrawalSourceOccurrenceId": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "resolvesEventIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
         }
       }
     },
@@ -243,7 +308,9 @@
       "additionalProperties": false,
       "required": [
         "sanitized",
-        "containsRawPrivateContent"
+        "containsRawPrivateContent",
+        "sourcePayloadRetained",
+        "safetyVersion"
       ],
       "properties": {
         "sanitized": {
@@ -251,6 +318,12 @@
         },
         "containsRawPrivateContent": {
           "const": false
+        },
+        "sourcePayloadRetained": {
+          "const": false
+        },
+        "safetyVersion": {
+          "const": "0.12"
         }
       }
     },
@@ -290,16 +363,54 @@
       "if": {
         "properties": {
           "dedupState": {
-            "const": "duplicate"
+            "const": "canonical"
           }
-        }
+        },
+        "required": [
+          "dedupState"
+        ]
       },
       "then": {
         "properties": {
           "lineage": {
-            "required": [
-              "duplicateOfEventId"
-            ]
+            "properties": {
+              "duplicateEventIds": {
+                "minItems": 1
+              }
+            }
+          },
+          "reasonCodes": {
+            "contains": {
+              "const": "exact_duplicate"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "dedupState": {
+            "const": "duplicate"
+          }
+        },
+        "required": [
+          "dedupState"
+        ]
+      },
+      "then": {
+        "properties": {
+          "lineage": {
+            "properties": {
+              "duplicateOfEventId": {
+                "$ref": "#/$defs/id"
+              }
+            }
+          },
+          "reasonCodes": {
+            "contains": {
+              "const": "exact_duplicate"
+            }
           }
         }
       }
@@ -310,14 +421,27 @@
           "dedupState": {
             "const": "collision"
           }
-        }
+        },
+        "required": [
+          "dedupState"
+        ]
       },
       "then": {
         "properties": {
           "lineage": {
-            "required": [
-              "collisionGroupId"
-            ]
+            "properties": {
+              "collisionGroupId": {
+                "$ref": "#/$defs/id"
+              }
+            }
+          },
+          "visibility": {
+            "const": "review_only"
+          },
+          "reasonCodes": {
+            "contains": {
+              "const": "dedup_key_collision"
+            }
           }
         }
       }
@@ -328,7 +452,10 @@
           "validityState": {
             "const": "excluded"
           }
-        }
+        },
+        "required": [
+          "validityState"
+        ]
       },
       "then": {
         "properties": {
@@ -342,6 +469,46 @@
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "validityState": {
+            "const": "invalid"
+          }
+        },
+        "required": [
+          "validityState"
+        ]
+      },
+      "then": {
+        "properties": {
+          "reasonCodes": {
+            "contains": {
+              "const": "source_invalid"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "sourceType": {
+            "const": "unknown"
+          }
+        },
+        "required": [
+          "sourceType"
+        ]
+      },
+      "then": {
+        "properties": {
+          "validityState": {
+            "const": "invalid"
+          }
+        }
+      }
     }
   ],
   "$defs": {
@@ -350,6 +517,16 @@
       "minLength": 1,
       "maxLength": 128,
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "nullableId": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   }
 }

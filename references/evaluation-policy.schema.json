@@ -9,8 +9,16 @@
     "policyId",
     "policyVersion",
     "filterPrecedence",
+    "evaluationPrecedence",
     "outcomeClasses",
+    "completionEvidenceKinds",
+    "insufficientCompletionSignals",
     "modelCandidateMaximumClaim",
+    "lowRelevanceDisposition",
+    "deterministicSummaryMode",
+    "requiresLinkedEvidenceForCompleted",
+    "preserveAuditEvents",
+    "excludedEntersHumanReview",
     "automaticCrossSourceMerge",
     "titleSimilarityCanMerge",
     "currentEventAttributionCardinality",
@@ -56,6 +64,32 @@
       ],
       "items": false
     },
+    "evaluationPrecedence": {
+      "type": "array",
+      "minItems": 6,
+      "maxItems": 6,
+      "prefixItems": [
+        {
+          "const": "safety_or_lifecycle_invalid"
+        },
+        {
+          "const": "source_contract"
+        },
+        {
+          "const": "exclude_keyword"
+        },
+        {
+          "const": "claim_kind"
+        },
+        {
+          "const": "relevance_and_confidence"
+        },
+        {
+          "const": "review_decision"
+        }
+      ],
+      "items": false
+    },
     "outcomeClasses": {
       "type": "array",
       "minItems": 5,
@@ -75,8 +109,77 @@
         "const": "completed"
       }
     },
+    "completionEvidenceKinds": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "uniqueItems": true,
+      "prefixItems": [
+        {
+          "const": "acceptance_result"
+        },
+        {
+          "const": "artifact_result"
+        },
+        {
+          "const": "deployment_result"
+        },
+        {
+          "const": "task_result"
+        },
+        {
+          "const": "test_result"
+        }
+      ],
+      "items": false
+    },
+    "insufficientCompletionSignals": {
+      "type": "array",
+      "minItems": 7,
+      "maxItems": 7,
+      "uniqueItems": true,
+      "prefixItems": [
+        {
+          "const": "agent_test_pass_claim"
+        },
+        {
+          "const": "codex_task_complete"
+        },
+        {
+          "const": "feishu_outcome_confirmed"
+        },
+        {
+          "const": "git_commit"
+        },
+        {
+          "const": "model_completion_claim"
+        },
+        {
+          "const": "natural_language_completed"
+        },
+        {
+          "const": "workspace_change"
+        }
+      ],
+      "items": false
+    },
     "modelCandidateMaximumClaim": {
       "const": "evidence_only"
+    },
+    "lowRelevanceDisposition": {
+      "const": "review_only"
+    },
+    "deterministicSummaryMode": {
+      "const": "safe_title_only"
+    },
+    "requiresLinkedEvidenceForCompleted": {
+      "const": true
+    },
+    "preserveAuditEvents": {
+      "const": true
+    },
+    "excludedEntersHumanReview": {
+      "const": false
     },
     "automaticCrossSourceMerge": {
       "const": false

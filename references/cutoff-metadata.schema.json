@@ -56,6 +56,7 @@
         "runtime_limit",
         "coverage_start",
         "watermark",
+        "multiple_limits",
         "unknown"
       ]
     },
@@ -74,7 +75,11 @@
       "anyOf": [
         {
           "type": "string",
-          "maxLength": 256
+          "enum": [
+            "limit_boundary_observed",
+            "not_available",
+            "window_end_observed"
+          ]
         },
         {
           "type": "null"
@@ -96,7 +101,7 @@
       "anyOf": [
         {
           "type": "string",
-          "maxLength": 256
+          "format": "date-time"
         },
         {
           "type": "null"
@@ -118,22 +123,28 @@
       }
     },
     "reasonCode": {
-      "anyOf": [
-        {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 64,
-          "pattern": "^[a-z][a-z0-9_]*$"
-        },
-        {
-          "type": "null"
-        }
+      "type": "string",
+      "enum": [
+        "complete",
+        "coverage_gap",
+        "disabled",
+        "limit_reached",
+        "not_configured",
+        "partial_failure",
+        "policy_blocked",
+        "read_failed",
+        "source_unavailable",
+        "unknown_failure",
+        "unverifiable_scope"
       ]
     }
   },
   "allOf": [
     {
       "if": {
+        "required": [
+          "wasTruncated"
+        ],
         "properties": {
           "wasTruncated": {
             "const": true
@@ -141,17 +152,31 @@
         }
       },
       "then": {
+        "properties": {
+          "isComplete": {
+            "const": false
+          },
+          "reasonCode": {
+            "const": "limit_reached"
+          }
+        },
         "not": {
           "properties": {
             "cutoffKind": {
               "const": "none"
             }
-          }
+          },
+          "required": [
+            "cutoffKind"
+          ]
         }
       }
     },
     {
       "if": {
+        "required": [
+          "isComplete"
+        ],
         "properties": {
           "isComplete": {
             "const": true
@@ -166,8 +191,46 @@
           "cutoffKind": {
             "const": "none"
           },
+          "configuredLimit": {
+            "type": "null"
+          },
+          "lastObservedCursor": {
+            "const": "window_end_observed"
+          },
           "unverifiableScopes": {
             "maxItems": 0
+          },
+          "reasonCode": {
+            "const": "complete"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "reasonCode"
+        ],
+        "properties": {
+          "reasonCode": {
+            "enum": [
+              "disabled",
+              "not_configured",
+              "policy_blocked"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "isComplete": {
+            "const": false
+          },
+          "wasTruncated": {
+            "const": false
+          },
+          "cutoffKind": {
+            "const": "none"
           }
         }
       }

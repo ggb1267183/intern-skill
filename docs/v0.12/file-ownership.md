@@ -63,12 +63,16 @@
 - `CHANGELOG.md`
 - `references/config.template.json`
 - `references/runtime-manifest.json`
+- `references/audit-artifact.schema.json`
 - `package.json`
 - `package-lock.json`
+- `agents/openai.yaml`
+- `LICENSE`
+- `tests/v0.12/integration/**`
 - 所有既有测试
 - 所有既有飞书、凭据、OAuth、调度和桥接脚本
 
-集成负责人还负责跨模块接口、公共行为冻结、manifest、完整验收、三方合并顺序和最终安装裁决。安装更新不属于任何后续工作树的默认授权。
+集成负责人还负责跨模块接口、公共行为冻结、集成与匿名历史格式评估、manifest、完整验收、三方合并顺序和最终安装裁决。安装更新不属于任何后续工作树的默认授权。
 
 ## 合并纪律
 

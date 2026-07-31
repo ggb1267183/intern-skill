@@ -4,13 +4,14 @@ AI-assisted engineering workflow memory and internship daily log generator.
 
 ## Release Status
 
-- Current released version: v0.11.0 (2026-07-15)
+- Current repository integration candidate: v0.12.0 (2026-07-31)
+- Current released version: v0.11.0 (2026-07-15); the v0.12.0 candidate has not been installed, pushed, or published. Each action requires separate authorization.
 - The v0.10.0 self-authored, already-sanitized manual communication workflow remains backward compatible.
 - Installation, skill discovery, schedule registration, and tenant authorization are environment-specific states and must be verified separately in each environment.
 
 ## Overview
 
-intern-skill turns local engineering activity into structured daily internship log drafts. It reads short evidence from Codex sessions, Git repository activity, manual notes, and optional private communication state, performs exact same-source event deduplication, and produces a concise Markdown report with a deterministic lightweight summary, confidence labels, source statistics, a dedicated communication section, and a human review area.
+intern-skill turns local engineering activity into structured daily internship log drafts. It reads short evidence from Codex sessions, Git repository activity, manual notes, and optional private communication state, retains a safe immutable InternEvent ledger, and produces both a concise Markdown view and an audit JSON sidecar with lineage, unique attribution, source reliability, and cutoff metadata.
 
 The tool is designed for local-first workflows. It does not upload private code, read remote services by default, or replace human technical judgment. The v0.11.0 release adds one tightly scoped, default-off official Feishu read-only path; it is not general permission to read, search, summarize, or export chats.
 
@@ -70,6 +71,11 @@ Licensed under the MIT License.
 - Default-off, explicitly authorized official Feishu read-only polling with in-memory raw-message handling (v0.11.0)
 - Local pre-redaction, prompt-injection isolation, fixed no-tool DeepSeek Chat Completions JSON Object requests, strict local output rejection, DPAPI credentials, HMAC references, private idempotency state, and fixed SourceStatus counters (v0.11.0)
 - Independently gated, default-off official Feishu SDK long-connection receiver for `im.message.receive_v1` and `im.message.recalled_v1`, with fast enqueue, HMAC deduplication, recall tombstones, gap/watermark tracking, and coverage only from an established continuous connection (v0.11.0)
+- Safe InternEvent ledger that retains canonical, duplicate, collision, excluded, withdrawn, and superseded records in audit (v0.12.0 candidate)
+- Workstream reference views plus exactly one primary Attribution for every current event; no title-similarity cross-source merge (v0.12.0 candidate)
+- Mutually exclusive `completed`, `progress`, `problem_discovered`, `blocked`, and `evidence_only` outcomes with a hard model-evidence ceiling (v0.12.0 candidate)
+- Explicit SourceStatus and CutoffMetadata for disabled, unconfigured, failed, partial, truncated, and unverifiable inputs (v0.12.0 candidate)
+- Paired `intern-log-YYYY-MM-DD.md` and `intern-log-YYYY-MM-DD.audit.json` outputs, with Feishu-disabled noise suppressed only in the human view (v0.12.0 candidate)
 
 ## v0.9 Behavior
 
@@ -79,11 +85,27 @@ Licensed under the MIT License.
 - The lightweight summary selects existing filtered event titles with fixed ordering and count rules. It does not call an LLM or generate new technical conclusions.
 - Deduplication conflicts retain all events and move them to human confirmation.
 
+## v0.12 Production Evidence and Persistence Contract
+
+- Outcome upgrades require a supported adapter to emit a structured fact that is linked to the event's compatible evidence reference. Text labels, titles, model output, Agent assertions, and `task_complete` records are not completion proof.
+- A Git commit is verified `progress`. A dirty Git workspace is an audit-only snapshot and remains `evidence_only`.
+- Codex session tool payloads are retained only as low-trust context. The current session format does not give this skill a versioned, independently verifiable call/result envelope, so self-declared `resultKind`, `call_id`, or `exitCode` fields never establish `completed` or `problem_discovered`.
+- Communication records keep the dedicated human-review communication route and remain `evidence_only`. The production CLI currently has no verified structured adapter for blocker, deployment, artifact, acceptance, or general task-result claims, so matching free text cannot produce those outcomes.
+- `includeRecentDays=N` expands only the set of Codex session files considered to the target date and prior `N-1` dates. Final records are still filtered to the requested date. The line limit is a rolling tail: the reader scans to EOF, retains the last bounded lines, and reports `truncated` plus cutoff metadata when earlier lines were dropped.
+- Same-date reruns strictly validate the existing Markdown/audit pair, merge the permanent event and evidence-fact ledger, append prior current views to `generationHistory`, and create a new generation. A Markdown generation marker and exact UTF-8 file hash bind the pair.
+- Events not observed in the new generation stay in audit but are withheld from the current human view, preventing stale source replay. A changed occurrence receives a deterministic revision identity; its prior version is retained as superseded instead of being overwritten.
+- Markdown and audit JSON are each written through a same-directory temporary file and atomic replacement. They are not a single cross-file transaction: an interruption between replacements is detectable, and the next run fails closed until an operator explicitly restores or removes the incomplete pair.
+- New audit JSON is BOM-free UTF-8 for standard JSON consumers; the same-date reader still accepts the prior BOM form and normalizes the next output. Markdown keeps its established strict UTF-8/BOM contract.
+- The human source section separates current-view event count from the current-and-historical audit-ledger total. A disabled or empty current source therefore cannot look like newly collected historical activity.
+- A configured Git application name such as `git` is resolved as an application command. An unavailable command is reported as `unavailable/git_executable_unavailable`, not as `not_git_repository`.
+- The final persistence boundary rechecks and replaces labelled secrets, Bearer/JWT values, common cloud access-key IDs, provider tokens, private-key material, paths, URLs, email, phone, and external identifiers before contentSafety is asserted.
+- `deduplication.enabled=false` does not discard occurrences or render the same primary event twice. Audit retains each occurrence and lineage; the human draft still renders one primary occurrence.
+
 ## Installation / 使用方式
 
-v0.11.0 is the current released version. Installation and skill discovery remain separate, environment-specific operations; verify both in the target environment instead of inferring them from the repository release state.
+v0.12.0 is a local integration candidate; v0.11.0 remains the current released version. Installation and skill discovery remain separate, environment-specific operations; verify both in the target environment instead of inferring them from the repository version.
 
-For a separately approved v0.11.0 installation or update, use `references/runtime-manifest.json` as the single source of truth. It includes the existing collector runtime plus `package.json`, the generated and reviewed `package-lock.json`, the official SDK event bridge, event settings/state/worker modules, and the event initializer/receiver. Build dependencies from that lockfile with `npm ci --ignore-scripts --no-audit --no-fund`; the lockfile must continue to match the exact dependency pin and must never be hand-authored or fabricated.
+For a separately approved v0.12.0 installation or update, use `references/runtime-manifest.json` as the single source of truth. Its `integration_candidate` status is not installation authorization. It includes the existing collector runtime, the six daily-draft modules, the seven v0.12 schemas including the audit-artifact root schema, `LICENSE`, `package.json`, the generated lockfile, the official SDK event bridge, event settings/state/worker modules, and the event initializer/receiver. Build dependencies only during a separately authorized installation with `npm ci --ignore-scripts --no-audit --no-fund`; the lockfile must continue to match the exact dependency pin and must never be hand-authored or fabricated.
 
 Preserve any existing private `references/config.local.json`. Do not install `tests`, `docs`, `examples`, `README.md`, or `CHANGELOG.md` into the runtime skill directory. Installation remains a separate, explicit operation.
 
@@ -312,7 +334,7 @@ powershell -ExecutionPolicy Bypass -File scripts/New-InternDailyDraft.ps1 -Confi
 
 生成结果是 Markdown 草稿，提交前应由人工确认。
 
-Generated Markdown is encoded as strict UTF-8. A leading UTF-8 BOM is permitted but not required; UTF-16 and UTF-32 output are invalid.
+Generated Markdown is strict UTF-8 and keeps the existing leading-BOM contract. The paired audit JSON is newly written as BOM-free strict UTF-8 so ordinary `JSON.parse(readFileSync(path, "utf8"))` works; the generator can still read a legacy BOM audit during a same-date rerun. UTF-16 and UTF-32 output are invalid.
 
 The generator's default `-Date` still comes from the machine-local date. If the machine timezone differs from the configured timezone, pass `-Date` explicitly so the helper record date and generated report date do not cross a day boundary. A configuration-timezone-based global default date remains a separate future evaluation.
 
@@ -358,6 +380,11 @@ The test suite uses temporary local fixtures and does not require Pester or netw
 - Does not collect PR, review, workflow, or GitHub Actions events.
 - Does not generate weekly reports or maintain long-term project status.
 - Does not perform cross-source semantic merging.
+- The current CLI does not infer Workstreams from title similarity; without explicit stable relations, events remain safely unassigned.
+- The repository contains a synthetic anonymous historical-format evaluation corpus, not real business history or real Feishu validation.
+- The current CLI enforces one primary rendered occurrence even when a legacy config sets `deduplication.enabled=false`; every exact duplicate remains separately traceable in audit.
+- Markdown and audit JSON are fully validated in memory and individually replaced atomically, but they are not a single cross-file transaction. A failure between replacements can leave a detectable mismatched pair; subsequent generation fails closed until explicit recovery restores or removes the incomplete pair.
+- Cross-run history is durable within each validated same-date audit chain. It is local file lineage, not an immutable or externally administered audit service; deleting or replacing the pair outside the generator can remove that history.
 - Does not use an LLM to generate the lightweight summary.
 - Codex summaries are heuristic and require human confirmation.
 - Final internship logs should always be reviewed before submission.
