@@ -1,0 +1,346 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://intern-skill.local/schemas/source-status.schema.json",
+  "title": "SourceStatus",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "sourceStatusId",
+    "sourceType",
+    "sourceInstanceId",
+    "configured",
+    "enabled",
+    "status",
+    "completeness",
+    "recordsObserved",
+    "recordsAccepted",
+    "recordsRejected",
+    "recordsWithdrawn",
+    "openFailures",
+    "readFailures",
+    "decodeFailures",
+    "parseFailures",
+    "commandFailures",
+    "enumerationFailures",
+    "verificationFailures",
+    "safeFailureCodes",
+    "cutoffMetadataId",
+    "observedAt"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "0.12"
+    },
+    "sourceStatusId": {
+      "$ref": "#/$defs/id"
+    },
+    "sourceType": {
+      "type": "string",
+      "enum": [
+        "git",
+        "codex",
+        "manual_notes",
+        "feishu_manual",
+        "feishu_communication",
+        "feishu_polling",
+        "feishu_event",
+        "github"
+      ]
+    },
+    "sourceInstanceId": {
+      "$ref": "#/$defs/id"
+    },
+    "configured": {
+      "type": "boolean"
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "disabled",
+        "not_configured",
+        "policy_blocked",
+        "unavailable",
+        "read_failed",
+        "partial",
+        "truncated",
+        "unverifiable",
+        "empty",
+        "ok"
+      ]
+    },
+    "completeness": {
+      "type": "string",
+      "enum": [
+        "not_attempted",
+        "complete",
+        "partial",
+        "unverifiable"
+      ]
+    },
+    "recordsObserved": {
+      "$ref": "#/$defs/count"
+    },
+    "recordsAccepted": {
+      "$ref": "#/$defs/count"
+    },
+    "recordsRejected": {
+      "$ref": "#/$defs/count"
+    },
+    "recordsWithdrawn": {
+      "$ref": "#/$defs/count"
+    },
+    "openFailures": {
+      "$ref": "#/$defs/count"
+    },
+    "readFailures": {
+      "$ref": "#/$defs/count"
+    },
+    "decodeFailures": {
+      "$ref": "#/$defs/count"
+    },
+    "parseFailures": {
+      "$ref": "#/$defs/count"
+    },
+    "commandFailures": {
+      "$ref": "#/$defs/count"
+    },
+    "enumerationFailures": {
+      "$ref": "#/$defs/count"
+    },
+    "verificationFailures": {
+      "$ref": "#/$defs/count"
+    },
+    "safeFailureCodes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "command_failed",
+          "coverage_gap",
+          "credential_unavailable",
+          "decode_failed",
+          "directory_missing",
+          "enumeration_failed",
+          "git_executable_unavailable",
+          "input_invalid",
+          "input_missing",
+          "json_parse_failed",
+          "limit_reached",
+          "not_git_repository",
+          "open_failed",
+          "policy_blocked",
+          "read_failed",
+          "repository_missing",
+          "settings_invalid",
+          "source_disabled",
+          "source_not_configured",
+          "state_unavailable",
+          "unknown_failure",
+          "verification_failed"
+        ]
+      }
+    },
+    "cutoffMetadataId": {
+      "$ref": "#/$defs/id"
+    },
+    "observedAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "empty"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "configured": {
+            "const": true
+          },
+          "enabled": {
+            "const": true
+          },
+          "completeness": {
+            "const": "complete"
+          },
+          "recordsAccepted": {
+            "const": 0
+          },
+          "openFailures": {
+            "const": 0
+          },
+          "readFailures": {
+            "const": 0
+          },
+          "decodeFailures": {
+            "const": 0
+          },
+          "parseFailures": {
+            "const": 0
+          },
+          "commandFailures": {
+            "const": 0
+          },
+          "enumerationFailures": {
+            "const": 0
+          },
+          "verificationFailures": {
+            "const": 0
+          },
+          "safeFailureCodes": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "ok"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "configured": {
+            "const": true
+          },
+          "enabled": {
+            "const": true
+          },
+          "completeness": {
+            "const": "complete"
+          },
+          "recordsAccepted": {
+            "minimum": 1
+          },
+          "openFailures": {
+            "const": 0
+          },
+          "readFailures": {
+            "const": 0
+          },
+          "decodeFailures": {
+            "const": 0
+          },
+          "parseFailures": {
+            "const": 0
+          },
+          "commandFailures": {
+            "const": 0
+          },
+          "enumerationFailures": {
+            "const": 0
+          },
+          "verificationFailures": {
+            "const": 0
+          },
+          "safeFailureCodes": {
+            "maxItems": 0
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "disabled"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "configured": {
+            "const": true
+          },
+          "enabled": {
+            "const": false
+          },
+          "completeness": {
+            "const": "not_attempted"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "not_configured"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "configured": {
+            "const": false
+          },
+          "completeness": {
+            "const": "not_attempted"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "policy_blocked"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "configured": {
+            "const": true
+          },
+          "enabled": {
+            "const": true
+          },
+          "completeness": {
+            "const": "not_attempted"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    }
+  }
+}

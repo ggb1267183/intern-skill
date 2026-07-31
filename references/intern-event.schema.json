@@ -1,0 +1,532 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://intern-skill.local/schemas/intern-event.schema.json",
+  "title": "InternEvent",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "eventId",
+    "sourceOccurrenceId",
+    "eventKey",
+    "contentFingerprint",
+    "date",
+    "occurredAt",
+    "sourceType",
+    "sourceInstanceId",
+    "sourceRecordId",
+    "stableProjectKeyId",
+    "actor",
+    "category",
+    "artifactType",
+    "title",
+    "details",
+    "confidence",
+    "relevance",
+    "reportDisposition",
+    "evidenceOrigin",
+    "validityState",
+    "dedupState",
+    "visibility",
+    "reasonCodes",
+    "evidenceRefs",
+    "lineage",
+    "contentSafety",
+    "legacyCompatibility"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "0.12"
+    },
+    "eventId": {
+      "$ref": "#/$defs/id"
+    },
+    "sourceOccurrenceId": {
+      "$ref": "#/$defs/id"
+    },
+    "eventKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:|+\\-]{0,511}$"
+    },
+    "contentFingerprint": {
+      "$ref": "#/$defs/id"
+    },
+    "date": {
+      "type": "string",
+      "format": "date"
+    },
+    "occurredAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "sourceType": {
+      "type": "string",
+      "enum": [
+        "git",
+        "codex",
+        "manual_notes",
+        "feishu_manual",
+        "feishu_communication",
+        "feishu_polling",
+        "feishu_event",
+        "github",
+        "unknown"
+      ]
+    },
+    "sourceInstanceId": {
+      "$ref": "#/$defs/id"
+    },
+    "sourceRecordId": {
+      "$ref": "#/$defs/id"
+    },
+    "stableProjectKeyId": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "actor": {
+      "type": "string",
+      "enum": [
+        "human",
+        "agent",
+        "system",
+        "unknown"
+      ]
+    },
+    "category": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "artifactType": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "details": {
+      "type": "string",
+      "maxLength": 2000
+    },
+    "confidence": {
+      "type": "string",
+      "enum": [
+        "high",
+        "medium",
+        "low",
+        "unknown"
+      ]
+    },
+    "relevance": {
+      "type": "string",
+      "enum": [
+        "high",
+        "medium",
+        "low",
+        "unknown"
+      ]
+    },
+    "reportDisposition": {
+      "type": "string",
+      "enum": [
+        "standard",
+        "communication",
+        "review_only"
+      ]
+    },
+    "evidenceOrigin": {
+      "type": "string",
+      "enum": [
+        "source",
+        "model",
+        "human_confirmation"
+      ]
+    },
+    "validityState": {
+      "type": "string",
+      "enum": [
+        "current",
+        "withdrawn",
+        "superseded",
+        "excluded",
+        "invalid"
+      ]
+    },
+    "dedupState": {
+      "type": "string",
+      "enum": [
+        "unique",
+        "canonical",
+        "duplicate",
+        "collision"
+      ]
+    },
+    "visibility": {
+      "type": "string",
+      "enum": [
+        "eligible",
+        "review_only",
+        "excluded"
+      ]
+    },
+    "reasonCodes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "report_disposition_communication",
+          "report_disposition_review_only",
+          "exclude_keyword",
+          "low_relevance",
+          "include_keyword",
+          "high_relevance",
+          "no_include_match",
+          "exact_duplicate",
+          "dedup_key_collision",
+          "source_withdrawn",
+          "source_superseded",
+          "source_invalid",
+          "policy_blocked",
+          "not_observed_current_generation",
+          "legacy_compatibility",
+          "explicit_resolution",
+          "completion_verification"
+        ]
+      }
+    },
+    "evidenceRefs": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "evidenceId",
+          "kind",
+          "safeLocator",
+          "observedAt"
+        ],
+        "properties": {
+          "evidenceId": {
+            "$ref": "#/$defs/id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "source_record",
+              "commit",
+              "workspace_change",
+              "session",
+              "message_candidate",
+              "manual_note",
+              "test_result"
+            ]
+          },
+          "safeLocator": {
+            "$ref": "#/$defs/id"
+          },
+          "observedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    "lineage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "duplicateOfEventId",
+        "duplicateEventIds",
+        "collisionGroupId",
+        "supersedesEventId",
+        "supersededByEventId",
+        "withdrawsEventId",
+        "withdrawnByEventId",
+        "withdrawalSourceOccurrenceId",
+        "resolvesEventIds"
+      ],
+      "properties": {
+        "duplicateOfEventId": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "duplicateEventIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        },
+        "collisionGroupId": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "supersedesEventId": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "supersededByEventId": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "withdrawsEventId": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "withdrawnByEventId": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "withdrawalSourceOccurrenceId": {
+          "$ref": "#/$defs/nullableId"
+        },
+        "resolvesEventIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/id"
+          }
+        }
+      }
+    },
+    "contentSafety": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sanitized",
+        "containsRawPrivateContent",
+        "sourcePayloadRetained",
+        "safetyVersion"
+      ],
+      "properties": {
+        "sanitized": {
+          "const": true
+        },
+        "containsRawPrivateContent": {
+          "const": false
+        },
+        "sourcePayloadRetained": {
+          "const": false
+        },
+        "safetyVersion": {
+          "const": "0.12"
+        }
+      }
+    },
+    "legacyCompatibility": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "inputVersion",
+        "eventKeyPreserved",
+        "manualWorkflow"
+      ],
+      "properties": {
+        "inputVersion": {
+          "type": "string",
+          "enum": [
+            "v0.10",
+            "v0.11",
+            "v0.12"
+          ]
+        },
+        "eventKeyPreserved": {
+          "type": "boolean"
+        },
+        "manualWorkflow": {
+          "type": "string",
+          "enum": [
+            "not_applicable",
+            "manual_note",
+            "manual_communication"
+          ]
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "dedupState": {
+            "const": "canonical"
+          }
+        },
+        "required": [
+          "dedupState"
+        ]
+      },
+      "then": {
+        "properties": {
+          "lineage": {
+            "properties": {
+              "duplicateEventIds": {
+                "minItems": 1
+              }
+            }
+          },
+          "reasonCodes": {
+            "contains": {
+              "const": "exact_duplicate"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "dedupState": {
+            "const": "duplicate"
+          }
+        },
+        "required": [
+          "dedupState"
+        ]
+      },
+      "then": {
+        "properties": {
+          "lineage": {
+            "properties": {
+              "duplicateOfEventId": {
+                "$ref": "#/$defs/id"
+              }
+            }
+          },
+          "reasonCodes": {
+            "contains": {
+              "const": "exact_duplicate"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "dedupState": {
+            "const": "collision"
+          }
+        },
+        "required": [
+          "dedupState"
+        ]
+      },
+      "then": {
+        "properties": {
+          "lineage": {
+            "properties": {
+              "collisionGroupId": {
+                "$ref": "#/$defs/id"
+              }
+            }
+          },
+          "visibility": {
+            "const": "review_only"
+          },
+          "reasonCodes": {
+            "contains": {
+              "const": "dedup_key_collision"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "validityState": {
+            "const": "excluded"
+          }
+        },
+        "required": [
+          "validityState"
+        ]
+      },
+      "then": {
+        "properties": {
+          "visibility": {
+            "const": "excluded"
+          },
+          "reasonCodes": {
+            "contains": {
+              "const": "exclude_keyword"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "validityState": {
+            "const": "invalid"
+          }
+        },
+        "required": [
+          "validityState"
+        ]
+      },
+      "then": {
+        "properties": {
+          "reasonCodes": {
+            "contains": {
+              "const": "source_invalid"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "sourceType": {
+            "const": "unknown"
+          }
+        },
+        "required": [
+          "sourceType"
+        ]
+      },
+      "then": {
+        "properties": {
+          "validityState": {
+            "const": "invalid"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "nullableId": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "synthetic": true,
+  "pages": [
+    {
+      "requestToken": "",
+      "hasMore": true,
+      "nextToken": "fixture-page-2",
+      "items": [
+        {
+          "chatId": "oc_fixture_group_alpha",
+          "chatMode": "group"
+        }
+      ]
+    },
+    {
+      "requestToken": "fixture-page-2",
+      "hasMore": false,
+      "nextToken": "",
+      "items": [
+        {
+          "chatId": "oc_fixture_group_beta",
+          "chatMode": "group"
+        }
+      ]
+    }
+  ]
+}

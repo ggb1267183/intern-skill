@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://intern-skill.local/schemas/audit-artifact.schema.json",
+  "title": "InternDailyAuditArtifact",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "artifactSchemaVersion",
+    "generationId",
+    "generatedForDate",
+    "previousGenerationId",
+    "markdownSha256",
+    "internEvents",
+    "evidenceFacts",
+    "workstreams",
+    "attributions",
+    "sourceStatuses",
+    "cutoffMetadata",
+    "generationHistory"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "0.12"
+    },
+    "artifactSchemaVersion": {
+      "const": "1"
+    },
+    "generationId": {
+      "$ref": "#/$defs/generationId"
+    },
+    "generatedForDate": {
+      "$ref": "#/$defs/date"
+    },
+    "previousGenerationId": {
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/generationId"
+        }
+      ]
+    },
+    "markdownSha256": {
+      "$ref": "#/$defs/sha256"
+    },
+    "internEvents": {
+      "type": "array",
+      "items": {
+        "$ref": "intern-event.schema.json"
+      }
+    },
+    "evidenceFacts": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/evidenceFact"
+      }
+    },
+    "workstreams": {
+      "type": "array",
+      "items": {
+        "$ref": "workstream.schema.json"
+      }
+    },
+    "attributions": {
+      "type": "array",
+      "items": {
+        "$ref": "attribution.schema.json"
+      }
+    },
+    "sourceStatuses": {
+      "type": "array",
+      "items": {
+        "$ref": "source-status.schema.json"
+      }
+    },
+    "cutoffMetadata": {
+      "type": "array",
+      "items": {
+        "$ref": "cutoff-metadata.schema.json"
+      }
+    },
+    "generationHistory": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/generationHistoryEntry"
+      }
+    }
+  },
+  "$defs": {
+    "date": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+    },
+    "generationId": {
+      "type": "string",
+      "pattern": "^gen:[0-9a-f]{32,64}$"
+    },
+    "safeId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "evidenceFact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "factId",
+        "eventId",
+        "kind",
+        "status",
+        "verification",
+        "origin",
+        "evidenceId"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "const": "0.12"
+        },
+        "factId": {
+          "$ref": "#/$defs/safeId"
+        },
+        "eventId": {
+          "$ref": "#/$defs/safeId"
+        },
+        "kind": {
+          "enum": [
+            "acceptance_result",
+            "artifact_result",
+            "deployment_result",
+            "task_result",
+            "test_result",
+            "commit",
+            "workspace_change",
+            "implementation_change",
+            "communication_outcome",
+            "problem",
+            "blocker",
+            "review_activity",
+            "task_activity",
+            "completion_claim"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "verification": {
+          "const": "verified"
+        },
+        "origin": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        "evidenceId": {
+          "$ref": "#/$defs/safeId"
+        }
+      }
+    },
+    "generationHistoryEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generationId",
+        "generatedForDate",
+        "previousGenerationId",
+        "markdownSha256",
+        "workstreams",
+        "attributions",
+        "sourceStatuses",
+        "cutoffMetadata"
+      ],
+      "properties": {
+        "generationId": {
+          "$ref": "#/$defs/generationId"
+        },
+        "generatedForDate": {
+          "$ref": "#/$defs/date"
+        },
+        "previousGenerationId": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/generationId"
+            }
+          ]
+        },
+        "markdownSha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "workstreams": {
+          "type": "array",
+          "items": {
+            "$ref": "workstream.schema.json"
+          }
+        },
+        "attributions": {
+          "type": "array",
+          "items": {
+            "$ref": "attribution.schema.json"
+          }
+        },
+        "sourceStatuses": {
+          "type": "array",
+          "items": {
+            "$ref": "source-status.schema.json"
+          }
+        },
+        "cutoffMetadata": {
+          "type": "array",
+          "items": {
+            "$ref": "cutoff-metadata.schema.json"
+          }
+        }
+      }
+    }
+  }
+}

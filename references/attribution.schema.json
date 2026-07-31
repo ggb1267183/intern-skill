@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://intern-skill.local/schemas/attribution.schema.json",
+  "title": "Attribution",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "attributionId",
+    "eventId",
+    "state",
+    "workstreamId",
+    "isPrimary",
+    "outcomeClass",
+    "primarySection",
+    "decisionBasis",
+    "confidence",
+    "needsHumanReview",
+    "reasonCode",
+    "actorKind",
+    "role",
+    "secondaryTags",
+    "attributedAt"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "0.12"
+    },
+    "attributionId": {
+      "$ref": "#/$defs/id"
+    },
+    "eventId": {
+      "$ref": "#/$defs/id"
+    },
+    "state": {
+      "type": "string",
+      "enum": [
+        "assigned",
+        "unassigned",
+        "withheld"
+      ]
+    },
+    "workstreamId": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "isPrimary": {
+      "const": true
+    },
+    "outcomeClass": {
+      "type": "string",
+      "enum": [
+        "completed",
+        "progress",
+        "problem_discovered",
+        "blocked",
+        "evidence_only"
+      ]
+    },
+    "primarySection": {
+      "type": "string",
+      "enum": [
+        "completed_work",
+        "progress",
+        "collaboration",
+        "problem",
+        "blocked",
+        "evidence_only",
+        "human_review",
+        "audit_only"
+      ]
+    },
+    "decisionBasis": {
+      "type": "string",
+      "enum": [
+        "deterministic_rule",
+        "explicit_relation",
+        "human_confirmation",
+        "legacy_mapping"
+      ]
+    },
+    "confidence": {
+      "type": "string",
+      "enum": [
+        "high",
+        "medium",
+        "low"
+      ]
+    },
+    "needsHumanReview": {
+      "type": "boolean"
+    },
+    "reasonCode": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "actorKind": {
+      "type": "string",
+      "enum": [
+        "human",
+        "agent",
+        "system",
+        "unknown"
+      ]
+    },
+    "role": {
+      "type": "string",
+      "enum": [
+        "owner",
+        "contributor",
+        "reviewer",
+        "mentor",
+        "peer",
+        "observer",
+        "system",
+        "unknown"
+      ]
+    },
+    "secondaryTags": {
+      "type": "array",
+      "maxItems": 16,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[a-z][a-z0-9_]*$"
+      }
+    },
+    "attributedAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state": {
+            "const": "assigned"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "then": {
+        "properties": {
+          "workstreamId": {
+            "$ref": "#/$defs/id"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "workstreamId": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "primarySection": {
+            "const": "human_review"
+          }
+        },
+        "required": [
+          "primarySection"
+        ]
+      },
+      "then": {
+        "properties": {
+          "needsHumanReview": {
+            "const": true
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    }
+  }
+}

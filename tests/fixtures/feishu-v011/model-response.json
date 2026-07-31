@@ -1,0 +1,15 @@
+{
+  "synthetic": true,
+  "object": "chat.completion",
+  "model": "fixture-model",
+  "choices": [
+    {
+      "index": 0,
+      "finish_reason": "stop",
+      "message": {
+        "role": "assistant",
+        "content": "{\"candidates\":[{\"communicationType\":\"technical_discussion\",\"safeSummary\":\"边界 讨论\",\"outcome\":\"discussed\",\"completionClaim\":false,\"needsHumanReview\":false,\"messageIndexes\":[\"m1\"]}]}"
+      }
+    }
+  ]
+}

@@ -1,0 +1,247 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://intern-skill.local/schemas/cutoff-metadata.schema.json",
+  "title": "CutoffMetadata",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "cutoffMetadataId",
+    "sourceStatusId",
+    "windowStart",
+    "windowEnd",
+    "isComplete",
+    "wasTruncated",
+    "cutoffKind",
+    "configuredLimit",
+    "lastObservedCursor",
+    "coverageStart",
+    "watermark",
+    "unverifiableScopes",
+    "reasonCode"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": "0.12"
+    },
+    "cutoffMetadataId": {
+      "$ref": "#/$defs/id"
+    },
+    "sourceStatusId": {
+      "$ref": "#/$defs/id"
+    },
+    "windowStart": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "windowEnd": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "isComplete": {
+      "type": "boolean"
+    },
+    "wasTruncated": {
+      "type": "boolean"
+    },
+    "cutoffKind": {
+      "type": "string",
+      "enum": [
+        "none",
+        "time_window",
+        "item_limit",
+        "line_limit",
+        "byte_limit",
+        "page_limit",
+        "runtime_limit",
+        "coverage_start",
+        "watermark",
+        "multiple_limits",
+        "unknown"
+      ]
+    },
+    "configuredLimit": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "lastObservedCursor": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "limit_boundary_observed",
+            "not_available",
+            "window_end_observed"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "coverageStart": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "watermark": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "unverifiableScopes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "history_before_coverage_start",
+          "realtime_edits",
+          "old_topic_replies",
+          "withdrawal_completeness",
+          "source_defined_unknown"
+        ]
+      }
+    },
+    "reasonCode": {
+      "type": "string",
+      "enum": [
+        "complete",
+        "coverage_gap",
+        "disabled",
+        "limit_reached",
+        "not_configured",
+        "partial_failure",
+        "policy_blocked",
+        "read_failed",
+        "source_unavailable",
+        "unknown_failure",
+        "unverifiable_scope"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "wasTruncated"
+        ],
+        "properties": {
+          "wasTruncated": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "isComplete": {
+            "const": false
+          },
+          "reasonCode": {
+            "const": "limit_reached"
+          }
+        },
+        "not": {
+          "properties": {
+            "cutoffKind": {
+              "const": "none"
+            }
+          },
+          "required": [
+            "cutoffKind"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "isComplete"
+        ],
+        "properties": {
+          "isComplete": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "wasTruncated": {
+            "const": false
+          },
+          "cutoffKind": {
+            "const": "none"
+          },
+          "configuredLimit": {
+            "type": "null"
+          },
+          "lastObservedCursor": {
+            "const": "window_end_observed"
+          },
+          "unverifiableScopes": {
+            "maxItems": 0
+          },
+          "reasonCode": {
+            "const": "complete"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "reasonCode"
+        ],
+        "properties": {
+          "reasonCode": {
+            "enum": [
+              "disabled",
+              "not_configured",
+              "policy_blocked"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "isComplete": {
+            "const": false
+          },
+          "wasTruncated": {
+            "const": false
+          },
+          "cutoffKind": {
+            "const": "none"
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    }
+  }
+}

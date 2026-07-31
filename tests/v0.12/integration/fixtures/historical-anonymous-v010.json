@@ -1,0 +1,132 @@
+{
+  "corpus": "historical-anonymous-v010-style",
+  "provenance": "synthetic-anonymized-contract-corpus",
+  "date": "2026-06-30",
+  "cases": [
+    {
+      "caseId": "completed",
+      "source": "feishu",
+      "eventKey": "feishu|note|historical-completed",
+      "title": "INCLUDE anonymous accepted artifact",
+      "category": "general",
+      "artifactType": "document",
+      "actor": "human",
+      "confidence": "high",
+      "relevance": "high",
+      "reportDisposition": "standard",
+      "summaryOrigin": "source",
+      "expectedClaimKind": "completed",
+      "expectedVisibility": "eligible",
+      "fact": {
+        "kind": "acceptance_result",
+        "status": "accepted",
+        "verification": "verified",
+        "origin": "source"
+      }
+    },
+    {
+      "caseId": "progress",
+      "source": "git",
+      "eventKey": "git|commit|historical-progress",
+      "title": "INCLUDE anonymous implementation commit",
+      "category": "code",
+      "artifactType": "code",
+      "actor": "human",
+      "confidence": "high",
+      "relevance": "high",
+      "reportDisposition": "standard",
+      "summaryOrigin": "source",
+      "expectedClaimKind": "progress",
+      "expectedVisibility": "eligible"
+    },
+    {
+      "caseId": "problem",
+      "source": "feishu",
+      "eventKey": "feishu|note|historical-problem",
+      "title": "INCLUDE anonymous observed defect",
+      "category": "issue",
+      "artifactType": "test",
+      "actor": "human",
+      "confidence": "high",
+      "relevance": "high",
+      "reportDisposition": "standard",
+      "summaryOrigin": "source",
+      "expectedClaimKind": "problem_discovered",
+      "expectedVisibility": "eligible",
+      "fact": {
+        "kind": "problem",
+        "status": "observed",
+        "verification": "verified",
+        "origin": "source"
+      }
+    },
+    {
+      "caseId": "blocked",
+      "source": "feishu",
+      "eventKey": "feishu|note|historical-blocked",
+      "title": "INCLUDE anonymous active blocker",
+      "category": "issue",
+      "artifactType": "code",
+      "actor": "human",
+      "confidence": "high",
+      "relevance": "high",
+      "reportDisposition": "standard",
+      "summaryOrigin": "source",
+      "expectedClaimKind": "blocked",
+      "expectedVisibility": "eligible",
+      "fact": {
+        "kind": "blocker",
+        "status": "active",
+        "verification": "verified",
+        "origin": "source"
+      }
+    },
+    {
+      "caseId": "evidence-only",
+      "source": "feishu",
+      "eventKey": "feishu|note|historical-context",
+      "title": "INCLUDE anonymous context note",
+      "category": "general",
+      "artifactType": "document",
+      "actor": "human",
+      "confidence": "high",
+      "relevance": "high",
+      "reportDisposition": "standard",
+      "summaryOrigin": "source",
+      "expectedClaimKind": "evidence_only",
+      "expectedVisibility": "eligible"
+    },
+    {
+      "caseId": "model-ceiling",
+      "source": "feishu",
+      "eventKey": "historical-model-candidate",
+      "title": "INCLUDE anonymous model completion candidate",
+      "category": "communication",
+      "artifactType": "communication",
+      "actor": "human",
+      "confidence": "low",
+      "relevance": "medium",
+      "reportDisposition": "review_only",
+      "summaryOrigin": "model",
+      "expectedClaimKind": "evidence_only",
+      "expectedVisibility": "review_only",
+      "expectedNeedsHumanReview": true
+    },
+    {
+      "caseId": "excluded",
+      "source": "feishu",
+      "eventKey": "feishu|note|historical-excluded",
+      "title": "INCLUDE EXCLUDE anonymous unrelated note",
+      "category": "general",
+      "artifactType": "document",
+      "actor": "human",
+      "confidence": "high",
+      "relevance": "high",
+      "reportDisposition": "standard",
+      "summaryOrigin": "source",
+      "expectedClaimKind": "evidence_only",
+      "expectedVisibility": "excluded",
+      "expectedNeedsHumanReview": false
+    }
+  ]
+}

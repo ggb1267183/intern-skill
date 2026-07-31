@@ -2,12 +2,23 @@ backup/
 
 *.local.json
 *.private.json
+*.dpapi.json
+feishu-readonly-*.state.json
+feishu-readonly-*.lock
+.intern-credential-*.tmp
+.feishu-readonly-*.tmp
 
 intern-log-*.md
 *.jsonl
+node_modules/
+feishu-event-*.state.json
+.feishu-event-*.tmp
+.feishu-event-receiver.lock
 
 sessions/
 .codex/
+credentials/
+state/
 
 .DS_Store
 Thumbs.db
